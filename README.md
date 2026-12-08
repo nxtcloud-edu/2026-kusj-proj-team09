@@ -109,6 +109,7 @@ flowchart LR
 | [07. 데이터베이스](./docs/07-database.md) | 스키마, 상태 전이 |
 | [08. 프론트엔드 UX](./docs/08-frontend-ux.md) | 화면 흐름, 보정 도구, 마스킹 합성 |
 | [09. 테스트와 발표](./docs/09-testing-and-demo.md) | 완료 기준, 테스트 데이터셋, 발표 포인트 |
+| [10. 해커톤 AWS 제한 사항](./docs/10-hackathon-aws-constraints.md) | 제공 계정의 권한 제한, 기존 설계와 충돌하는 지점 |
 
 읽는 순서와 문서 변경 규칙은 [docs/README.md](./docs/README.md)에 있습니다.
 
