@@ -1,0 +1,6 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+psycopg[binary,pool]
+boto3
+python-multipart
