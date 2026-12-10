@@ -1,0 +1,26 @@
+sequenceDiagram
+    autonumber
+    participant B as "브라우저"
+    participant G as "API Gateway"
+    participant E as "EC2 FastAPI"
+    participant D as "공유 MySQL"
+    participant S as "S3"
+
+    Note over B: 보관을 선택한 경우에만
+    B->>G: POST /jobs/{id}/result/upload-url
+    G->>E: 프록시
+    E-->>B: Presigned POST (키 고정 · 5분 · 크기와 암호화 조건)
+    B->>S: 합성된 결과물 업로드 (CORS: Amplify Origin만)
+    B->>G: POST /jobs/{id}/result/complete
+    G->>E: 프록시
+    E->>S: HeadObject (존재 · 크기 확인)
+    E->>D: UPDATE s3_object_key, result_saved_at
+    Note over B,S: 다시 받기
+    B->>G: GET /jobs/{id}/result
+    E-->>B: Presigned GET (attachment · 5분)
+    B->>S: 결과물 받기
+    Note over B,S: 삭제
+    B->>G: DELETE /jobs/{id}
+    E->>S: DeleteObject
+    E->>D: UPDATE status=DELETED
+    Note over S: 남은 객체는 1일 Lifecycle로 삭제

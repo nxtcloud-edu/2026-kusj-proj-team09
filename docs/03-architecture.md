@@ -2,31 +2,140 @@
 
 ## 1. 구성도
 
-해커톤 AWS 제한([10](./10-hackathon-aws-constraints.md))에 맞춘 구성 A입니다. 프론트는 Amplify, API 진입점은 API Gateway HTTP API이며, 그 뒤에 EC2(Nginx + FastAPI)와 Lambda를 둡니다. 리전은 `us-east-1`만 사용할 수 있습니다.
+해커톤 AWS 제한([10](./10-hackathon-aws-constraints.md))에 맞춘 구성 A입니다. 프론트는 Amplify, API 진입점은 API Gateway HTTP API이며, 그 뒤에 EC2(Nginx + FastAPI)와 Lambda를 둡니다. 리전은 `us-east-1`만 사용할 수 있습니다. 아래 그림은 GitHub에서 mermaid로 바로 보입니다. 같은 내용을 렌더링한 SVG와 원본(`.mmd`)은 [docs/images/](./images/)에 있습니다.
+
+### 1.1 전체 구성
+
+노란색은 IAM 역할이 붙는 실행 주체, 붉은색은 인터넷에 열린 DB입니다. 점선은 선택 기능(보관)입니다.
 
 ```mermaid
 flowchart LR
-    U["사용자 브라우저<br/>원본 보관 · 마스킹 합성"]
+    U["사용자 브라우저<br/>원본은 메모리에만 보관"]
 
-    subgraph AWS["AWS us-east-1"]
-        A["Amplify Hosting<br/>정적 프론트<br/>(기본 도메인, HTTPS)"]
-        G["API Gateway HTTP API<br/>HTTPS 종단 (기본 도메인)<br/>통합 타임아웃 30초"]
-        subgraph VPC["기본 VPC (Public Subnet만 사용)"]
-            N["EC2 t3.small<br/>Nginx + FastAPI"]
-            R[("공유 RDS MySQL 8.4<br/>전용 DB · 퍼블릭 · TLS")]
+    subgraph AWS["AWS · us-east-1"]
+        A["Amplify Hosting<br/>정적 프론트 · HTTPS"]
+        G["API Gateway HTTP API<br/>HTTPS 종단 · 통합 타임아웃 30초"]
+        subgraph VPC["기본 VPC · Public Subnet 하나"]
+            N["EC2 t3.small<br/>Nginx 80 → FastAPI 8000<br/>IAM: SafeInstanceProfile"]
         end
-        L["Lambda (zip, ARM64)<br/>OCR · NER · 얼굴 탐지<br/>(좌표만 반환)"]
-        S[("S3<br/>보관 결과물<br/>SSE-S3 · 1일 Lifecycle")]
+        L["Lambda zip · ARM64 · 3008MB<br/>OCR · NER · 얼굴 탐지 (좌표만 반환)<br/>IAM: SafeRole · S3 코드 없음"]
+        S[("S3 결과 버킷<br/>SSE-S3 · results/ 1일 삭제")]
     end
+    R[("공유 MySQL 8.4 (운영자 제공)<br/>전용 DB · 3306 퍼블릭 · TLS")]
 
-    U -- "정적 파일 (HTTPS)" --> A
-    U -- "HTTPS (분석용 사본)" --> G
-    G -- "HTTP 프록시 (80)" --> N
-    N -- "작업 기록" --> R
-    N -- "Invoke (RequestResponse)" --> L
-    N -. "Presigned URL 서명 · 삭제" .-> S
-    U -- "Presigned POST 업로드 · GET 다운로드<br/>(보관을 선택한 경우)" --> S
+    U -- "① 정적 파일" --> A
+    U -- "② HTTPS 분석용 사본" --> G
+    G -- "③ HTTP 프록시 80" --> N
+    N -- "④ Invoke 동기" --> L
+    N -- "작업 메타데이터" --> R
+    N -. "Presigned 서명 · HeadObject · 삭제" .-> S
+    U -. "⑤ Presigned POST · GET (보관 선택 시)" .-> S
+
+    classDef iam fill:#fff4d6,stroke:#b8860b;
+    classDef warn fill:#fde8e8,stroke:#c0392b;
+    class N,L iam;
+    class R warn;
 ```
+
+SVG: [architecture.svg](./images/architecture.svg) (원본 [architecture.mmd](./images/architecture.mmd))
+
+> 공식 AWS 아이콘은 쓰지 않았습니다. 아이콘 팩은 별도로 내려받아 도구에 연결해야 하고, 레포에 넣을 이미지의 크기와 재배포 조건을 확인하는 비용이 커서, 텍스트로 다시 만들 수 있는 mermaid 원본을 기준으로 삼았습니다. 발표용 그림이 필요하면 이 구성도를 보고 아이콘을 얹어 새로 만듭니다.
+
+### 1.2 흐름 ①: 업로드, 탐지, 보정·합성, 다운로드
+
+브라우저가 4MB 이하 분석용 사본만 보내고, 탐지는 동기로 끝납니다. 보정과 합성, 다운로드는 서버 요청 없이 브라우저 안에서 일어납니다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as "브라우저"
+    participant G as "API Gateway"
+    participant E as "EC2 Nginx + FastAPI"
+    participant D as "공유 MySQL"
+    participant L as "Lambda"
+
+    Note over B: 원본을 메모리에 보관<br/>분석용 사본 생성 (EXIF 제거, 4MB 이하)
+    B->>G: POST /api/v1/jobs (분석용 사본, HTTPS)
+    G->>E: HTTP 프록시 (30초 안에 응답해야 함)
+    E->>E: 매직 바이트 · 크기 검사 (RAM)
+    E->>D: INSERT status=PROCESSING
+    E->>L: DETECT 동기 호출 (Base64)
+    L->>L: 탐지 · 마스킹 다각형 계산 (메모리만)
+    L-->>E: 탐지 결과 · 좌표
+    E->>D: UPDATE status=COMPLETED (건수만)
+    E-->>B: 탐지 결과 · 좌표
+    Note over B: 미리보기 · 유형 끄기/켜기 · 보정<br/>(서버 요청 없음)
+    Note over B: 다운로드: 원본 해상도로 합성 후 파일 저장
+```
+
+SVG: [flow-detect.svg](./images/flow-detect.svg)
+
+### 1.3 흐름 ②: 선택 보관(Presigned POST), 다시 받기, 삭제
+
+사용자가 보관을 선택한 경우에만 일어납니다. 파일 본체는 브라우저와 S3 사이를 직접 오가고 EC2는 서명과 확인만 합니다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as "브라우저"
+    participant G as "API Gateway"
+    participant E as "EC2 FastAPI"
+    participant D as "공유 MySQL"
+    participant S as "S3"
+
+    Note over B: 보관을 선택한 경우에만
+    B->>G: POST /jobs/{id}/result/upload-url
+    G->>E: 프록시
+    E-->>B: Presigned POST (키 고정 · 5분 · 크기와 암호화 조건)
+    B->>S: 합성된 결과물 업로드 (CORS: Amplify Origin만)
+    B->>G: POST /jobs/{id}/result/complete
+    G->>E: 프록시
+    E->>S: HeadObject (존재 · 크기 확인)
+    E->>D: UPDATE s3_object_key, result_saved_at
+    Note over B,S: 다시 받기
+    B->>G: GET /jobs/{id}/result
+    E-->>B: Presigned GET (attachment · 5분)
+    B->>S: 결과물 받기
+    Note over B,S: 삭제
+    B->>G: DELETE /jobs/{id}
+    E->>S: DeleteObject
+    E->>D: UPDATE status=DELETED
+    Note over S: 남은 객체는 1일 Lifecycle로 삭제
+```
+
+SVG: [flow-retain.svg](./images/flow-retain.svg)
+
+### 1.4 IAM 경계
+
+| 실행 주체 | 인스턴스 프로필 / 역할 | 경계 |
+| :--- | :--- | :--- |
+| EC2 | `SafeInstanceProfile-kusj-dl-18` | Lambda 호출, S3 서명·확인·삭제, 로그 |
+| Lambda | `SafeRole-kusj-dl-18` | CloudWatch Logs 쓰기 |
+
+- 새 역할을 만들 수 없어서 두 주체가 **같은 역할 `SafeRole-kusj-dl-18`**을 씁니다. EC2에서 `aws sts get-caller-identity`를 실행하면 `assumed-role/SafeRole-kusj-dl-18/<인스턴스 ID>`로 나옵니다([infra/docs/7-role-permissions.md](../infra/docs/7-role-permissions.md)). 그래서 IAM만으로는 EC2와 Lambda의 권한을 나눌 수 없습니다.
+- **"Lambda는 코드로 S3에 접근하지 않는다"는 IAM이 아니라 코드 규칙입니다.** 역할이 같아서 IAM이 막아 주지 않으므로, `lambda-worker/`에 `boto3`와 S3 접근 코드를 넣지 않는 것을 테스트(`test_S3_boto3_코드가_없다`)로 강제합니다.
+
+### 1.5 알려진 한계 (요약)
+
+자세한 내용과 대응은 [4.1절](#41-알려진-한계)에 있습니다.
+
+| 한계 | 내용 |
+| :--- | :--- |
+| API Gateway 30초 | 통합 타임아웃 최대 30초. 초과하면 `503 {"message":"Service Unavailable"}`(실측, 504 아님). 스캔 PDF 10쪽이 27.3초라 한도에 가깝다 |
+| EC2 공인 IP 변동 | Elastic IP를 쓸 수 없어서 중지 후 시작하면 IP가 바뀜. `reboot`는 유지. 바뀌면 `infra/scripts/update-api-integration.ps1`을 실행 |
+| 공유 MySQL의 3306 공개 | 인터넷에 열려 있어 전용 사용자 비밀번호와 TLS가 유일한 방어선. 다른 팀도 같은 인스턴스를 씀 |
+| EC2 상시 가동 | AMI의 유휴 자동 종료 타이머를 비활성화했다. 꺼지지 않는 대신 쓰지 않을 때 직접 중지해야 비용이 멈춤 |
+| EC2 직접 접근 | 공인 주소로 API Gateway를 거치지 않고 접근할 수 있음. 검증은 FastAPI가 담당 |
+
+### 1.6 데이터가 머무는 곳
+
+| 위치 | 무엇이 | 얼마나 |
+| :--- | :--- | :--- |
+| 브라우저 메모리 | 원본 파일, 분석용 사본, 마스킹 영역, 합성 결과 | 탭을 닫을 때까지 |
+| EC2 RAM | 분석용 사본(검사와 Lambda 호출 동안) | 요청 처리 중. 디스크에 쓰지 않음(Nginx 업로드 스트리밍, 로그에 본문·쿼리 없음) |
+| Lambda 메모리 | 탐지 중인 사본과 중간 결과 | 호출 하나가 끝날 때까지 |
+| S3 | 보관을 선택한 마스킹 결과물만 | 24시간 Lifecycle (`results/`) |
+| 공유 MySQL | 작업 메타데이터만 (상태, 건수, S3 키). 원본, OCR 텍스트, 좌표 없음 | 작업 기록 |
 
 ## 2. 서비스별 역할
 
@@ -127,6 +236,7 @@ sequenceDiagram
 | EC2 | `SafeInstanceProfile-kusj-dl-18` | S3 `PutObject`, `GetObject`, `DeleteObject` (`results/*`) | Presigned POST·GET 서명, 업로드 확인(HeadObject), 즉시 삭제 |
 | Lambda | `SafeRole-kusj-dl-18` | CloudWatch Logs 쓰기 | 로깅 |
 
+- 두 실행 주체가 같은 역할 `SafeRole-kusj-dl-18`을 쓰는 것이 EC2에서 직접 확인되었고, 아래 동작은 모두 가능했습니다 ([infra/docs/7-role-permissions.md](../infra/docs/7-role-permissions.md)).
 - 위 동작은 코드가 필요로 하는 범위이며, 두 역할이 실제로 허용하는 범위는 계정 정책을 따릅니다. 부족하면 999 채널에 요청합니다.
 - **Lambda는 코드로 S3에 접근하지 않습니다.** 탐지 결과는 응답으로만 돌려줍니다. `SafeRole`에 S3 권한이 없으므로 모델 파일도 런타임에 내려받지 않고 zip 패키지에 포함합니다.
 - DB 접속 정보는 Secrets Manager를 쓸 수 없어 EC2의 `.env`로 주입합니다 ([07. 데이터베이스](./07-database.md#5-공유-mysql-인스턴스와-접속-정보)). 자격 증명(Access Key)은 코드와 설정에 넣지 않습니다.
