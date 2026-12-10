@@ -83,7 +83,7 @@ Access Key를 쓰지 않으므로 코드와 설정에 자격 증명을 넣지 �
 | 서비스별 IAM 최소 권한 역할 | EC2와 Lambda가 `SafeInstanceProfile-kusj-dl-18`, `SafeRole-kusj-dl-18`만 사용 | 해소됨: 고정 역할 두 개로 변경. **남음**: 서비스별 권한 분리는 불가 ([03](./03-architecture.md#5-iam)) |
 | CloudWatch 로그 기반 운영 | 모니터링 서비스 허용 목록에 없음. Lambda 기본 로그 외 사용 가능 여부 확인 필요 | 남음: 조회 가능 여부는 배포 후 확인하고, 불가하면 로컬 테스트로 대체 ([09](./09-testing-and-demo.md#31-cloudwatch-검증-방법)) |
 | HTTPS와 도메인 ([01](./01-requirements.md) NFR-4) | ACM, Route 53, CloudFront, ELB를 쓸 수 없음 | 해소됨: Amplify와 API Gateway 기본 도메인이 TLS를 종단. 커스텀 도메인과 Let's Encrypt는 사용하지 않음 ([03](./03-architecture.md#4-네트워크)) |
-| Secrets Manager로 DB 접속 정보 주입 | Secrets Manager, SSM Parameter 사용 불가 (실측) | 해소됨: EC2 `.env`로 주입 ([07](./07-database.md#5-접속-정보-주입)) |
+| Secrets Manager로 DB 접속 정보 주입 | Secrets Manager, SSM Parameter 사용 불가 (실측) | 해소됨: EC2 `.env`로 주입 ([07](./07-database.md#5-공유-mysql-인스턴스와-접속-정보)) |
 | EC2에서 Nginx로 직접 HTTPS 서비스 | 인증서를 발급할 수 없고, HTTPS 프론트가 HTTP EC2를 부르면 혼합 콘텐츠로 차단됨 | 해소됨: API Gateway HTTP API가 HTTPS를 종단. **남음**: 통합 타임아웃 30초, EC2 재시작 시 IP 변동 ([03](./03-architecture.md#41-알려진-한계)) |
 
 ## 6. 실측 결과
