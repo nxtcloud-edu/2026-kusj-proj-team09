@@ -88,3 +88,30 @@ flowchart LR
 | `dev` | force push·삭제 금지. 간단한 수정의 직접 병합을 허용하기 위해 PR 필수는 켜지 않음 |
 
 GitHub 기본 브랜치 보호만으로는 "`main` PR의 출발 브랜치가 `dev`인지"를 강제할 수 없습니다. 리뷰어가 PR의 출발 브랜치를 확인합니다.
+
+## 7. CI
+
+PR과 `dev` push마다 GitHub Actions(`.github/workflows/ci.yml`)가 아래 잡을 실행합니다. 필수 체크로 지정할 때는 잡 이름 `lambda-worker`, `backend`를 씁니다.
+
+| 잡 | 내용 |
+| :--- | :--- |
+| `lambda-worker` | Python 3.12, `ruff check`, `pytest` (모델 파일이 필요한 테스트는 skip) |
+| `lambda-worker-py310` | 같은 검사를 Python 3.10에서 실행 (보조 잡, 필수 체크 대상 아님) |
+| `backend` | `ruff check`(치명적 항목만), 컴파일·import 검사, `pytest`(테스트가 있을 때) |
+
+PR 전에 로컬에서 같은 명령을 돌립니다.
+
+```bash
+# lambda-worker (저장소 루트에서)
+pip install -r lambda-worker/requirements.txt -r lambda-worker/requirements-dev.txt
+ruff check lambda-worker scripts
+pytest lambda-worker -q
+
+# backend (저장소 루트에서)
+pip install -r ec2-backend/requirements.txt ruff pytest
+ruff check ec2-backend --select E9,F63,F7,F82
+python -m compileall -q ec2-backend
+pytest ec2-backend -q   # 테스트가 없으면 종료 코드 5
+```
+
+CI는 AWS와 DB에 접속하지 않고 시크릿도 쓰지 않습니다. 배포는 수동입니다.
