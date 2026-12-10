@@ -96,10 +96,13 @@ Access Key를 쓰지 않으므로 코드와 설정에 자격 증명을 넣지 �
 | Lambda 컨테이너(ECR) | 불가 (명시적 거부) |
 | Lambda 생성 직후 수정·삭제·호출 | 약 1분 거부 (태그 부여 후 허용) |
 | Lambda Function URL | 가능 |
-| API Gateway HTTP API 통합 타임아웃 | 최대 30초 |
+| API Gateway HTTP API 통합 타임아웃 | 최대 30초. 초과하면 **`503 {"message":"Service Unavailable"}`**(약 30.6초, 504 아님) |
+| API Gateway HTTP API 구성 | 생성 가능. `HTTP_PROXY` 통합, CORS 단일 Origin 설정, 4MB POST 통과. `ANY /{proxy+}`는 `OPTIONS` 프리플라이트가 백엔드로 가서 502가 되므로 `GET`, `POST`, `DELETE /{proxy+}`로 나눔 |
 | Amplify 생성·zip 배포·HTTPS | 가능. **삭제 불가** |
 | S3 암호화, Lifecycle, CORS, TLS 강제 정책, 퍼블릭 읽기, 웹사이트 호스팅 | 설정 가능 (웹사이트 호스팅은 HTTP만) |
-| EC2 `t3.small` | 생성 가능 (허용 AMI + 프로필 + 키) |
+| EC2 `t3.small` | 생성 가능 (허용 AMI + 프로필 + 키, 인스턴스 생성 시 `Name` 태그 지정 가능) |
+| EC2 허용 AMI `ami-011b8ec6f167df73e` | Amazon Linux 2023. 4GB 스왑 파일이 켜져 있어 끄는 단계가 필요. 루트 볼륨은 스냅샷 크기 30GB라 20GB 이하 불가. 유휴 30분 뒤 인스턴스를 중지하는 `auto-shutdown.timer`가 있어 비활성화함(되돌리기: `sudo systemctl enable --now auto-shutdown.timer`) |
+| EC2 `reboot` / 중지 후 시작 | `reboot`는 공인 IP 유지. 중지 후 시작은 공인 IP·DNS가 바뀜(`3.82.103.105` → `18.212.39.164`). 통합 URI 갱신 스크립트 한 번으로 복구. Nginx 자동 기동, 스왑 꺼짐, 타이머 비활성은 모두 유지됨 |
 | EC2 `t3.medium`, `t3.large` | 거부 |
 | Elastic IP | 불가 |
 | Secrets Manager, SSM Parameter, ACM, Route 53 | 불가 |
