@@ -48,3 +48,22 @@ SHA-256: `8F2383E4DD3CFBB4553EA8718107FC0423210DC964F9F4280604804ED2552FA4`
 ```powershell
 .\.venv\Scripts\python scripts/bench_ner.py
 ```
+
+## Lambda zip 패키지 (이슈 #25)
+
+ECR을 쓸 수 없어 zip으로 배포합니다. ARM64, `python3.12`, 압축 해제 한도 250MB(262,144,000바이트)입니다. Layer는 만들지 않습니다.
+
+```powershell
+# 모델 준비: OCR와 YuNet은 아래 스크립트, NER은 위의 export 스크립트
+.\.venv\Scripts\python scripts/fetch_models.py
+# 빌드: ARM64 휠 설치 → 정리 → 코드·모델 포함 → 크기 내역 → 250MB 검사 → zip
+powershell -NoProfile -File scripts/build_lambda_zip.ps1
+# 배포(#8)
+powershell -NoProfile -File infra/scripts/deploy-lambda.ps1 -ZipPath lambda-worker/build/lambda-worker.zip
+```
+
+- 결과는 `lambda-worker/build/`(커밋하지 않음)에 만들어집니다. 250MB를 넘으면 zip을 만들지 않고 패키지별 크기 내역과 함께 실패합니다.
+- 모델은 zip의 `models/`(`MODEL_DIR=/var/task/models`)에 들어갑니다: `ner/`(INT8만), `face/`, `ocr/`(검출·인식). RapidOCR는 로컬 모델 경로를 직접 받아 런타임에 내려받거나 쓰지 않습니다(`/var/task`는 읽기 전용).
+- 정리 대상: 추론에 필요 없는 패키지(sympy, huggingface_hub 등), 테스트, `__pycache__`, `*.pyi`, 헤더, RapidOCR 기본 모델(미사용).
+- 정리 규칙은 `-PruneOnly <site-packages 사본>`으로 적용해 로컬 테스트가 그대로 통과하는지 확인할 수 있습니다.
+- Lambda 환경(`AWS_LAMBDA_FUNCTION_NAME`)에서는 모듈 로드 시 NER, OCR, YuNet 모델을 미리 읽습니다(Init 구간).
