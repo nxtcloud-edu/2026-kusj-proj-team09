@@ -65,9 +65,10 @@ GPU가 없는 Lambda에서 PyTorch 없이 ONNX Runtime과 OpenCV만으로 추론
 
 | 항목 | 값 | 이유 |
 | :--- | :--- | :--- |
+| 배포 방식 | zip 패키지 (컨테이너 이미지 아님) | 해커톤 계정은 ECR 접근이 명시적으로 거부됨. 압축 해제 크기 250MB 이내이며 OCR·NER·YuNet 모델을 zip에 포함 (`SafeRole`에 S3 권한이 없어 런타임에 내려받지 않음) |
 | 아키텍처 | ARM64 (Graviton2) | x86 대비 실행 비용 약 20% 절감, NEON 벡터 연산 |
 | 메모리 | 3,008MB | 메모리에 비례해 vCPU가 늘어남 |
-| 타임아웃 | 60초 | 10페이지 스캔 PDF 기준 |
+| 타임아웃 | 60초 | 10페이지 스캔 PDF 기준. 단 API Gateway 통합 타임아웃이 30초라 브라우저가 받는 한도는 30초 ([03. 4.1절](./03-architecture.md#41-알려진-한계)) |
 | 스레드 | `ORT_NUM_THREADS=2`, `inter_op_num_threads=1` | 스레드 경합 방지 |
 
 수치는 3주차 벤치마크 결과로 조정합니다 ([09. 테스트와 발표](./09-testing-and-demo.md)).

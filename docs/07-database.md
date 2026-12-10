@@ -67,3 +67,10 @@ stateDiagram-v2
 | 이력 목록 | `client_id = $1 AND status <> 'DELETED' ORDER BY created_at DESC LIMIT $2` |
 | 단건 조회 | `job_id = $1 AND client_id = $2` (불일치 시 404) |
 | 보관 기록 | `UPDATE ... SET s3_object_key = $3, result_saved_at = NOW() WHERE job_id = $1 AND client_id = $2 AND result_saved_at IS NULL` |
+
+## 5. 접속 정보 주입
+
+해커톤 계정에서는 Secrets Manager와 SSM Parameter Store를 쓸 수 없습니다 ([10](./10-hackathon-aws-constraints.md#6-실측-결과)). DB 접속 정보(호스트, 포트, DB 이름, 사용자, 비밀번호)는 EC2의 `.env` 파일로 FastAPI에 주입합니다.
+
+- `.env`는 저장소에 커밋하지 않고, 파일 권한을 실행 사용자만 읽도록 제한합니다.
+- RDS는 퍼블릭 액세스로 생성되므로 보안 그룹의 5432 인바운드를 EC2 보안 그룹과 관리자 IP로 제한합니다 ([03. 4절](./03-architecture.md#4-네트워크)).
