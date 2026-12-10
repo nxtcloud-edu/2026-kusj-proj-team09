@@ -99,9 +99,29 @@ def scan_page_image() -> bytes:
         return doc[0].get_pixmap(dpi=200, alpha=False).tobytes("png")
 
 
+def encrypted_pdf() -> bytes:
+    doc = pymupdf.open()
+    doc.new_page().insert_text((50, 50), "Encrypted sample")
+    data = doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw-0000", owner_pw="pw-0000")
+    doc.close()
+    return data
+
+
+def pages_pdf(count: int) -> bytes:
+    doc = pymupdf.open()
+    for i in range(count):
+        doc.new_page().insert_text((50, 50), f"Sample page {i + 1}")
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
 CASES = {
     "image": lambda: ("IMAGE", png_bytes("01_shipping_label.png")),
     "scan_page_proxy": lambda: ("IMAGE", scan_page_image()),
+    "pdf_scanned1": lambda: ("PDF", scanned_pdf(1)),
+    "pdf_encrypted": lambda: ("PDF", encrypted_pdf()),
+    "pdf_11pages": lambda: ("PDF", pages_pdf(11)),
     "pdf_electronic": lambda: ("PDF", electronic_pdf()),
     "pdf_scanned10": lambda: ("PDF", scanned_pdf(10)),
     "pdf_hybrid": lambda: ("PDF", (DATASET / "05_hybrid_doc.pdf").read_bytes()),
@@ -117,6 +137,15 @@ def force_cold_start() -> None:
     """환경변수를 바꿔 새 실행 환경을 만든다. 기존 환경변수는 유지한다."""
     env = json.loads(aws("lambda", "get-function-configuration", "--function-name", FUNCTION, "--query", "Environment.Variables", "--output", "json"))
     env["BENCH_NONCE"] = uuid.uuid4().hex[:8]
+    aws("lambda", "update-function-configuration", "--function-name", FUNCTION, "--environment", json.dumps({"Variables": env}), "--output", "text", "--query", "LastUpdateStatus")
+    aws("lambda", "wait", "function-updated", "--function-name", FUNCTION)
+
+
+def restore_env() -> None:
+    """측정용 `BENCH_NONCE`를 지워 환경변수를 원래대로 돌린다."""
+    env = json.loads(aws("lambda", "get-function-configuration", "--function-name", FUNCTION, "--query", "Environment.Variables", "--output", "json"))
+    if env.pop("BENCH_NONCE", None) is None:
+        return
     aws("lambda", "update-function-configuration", "--function-name", FUNCTION, "--environment", json.dumps({"Variables": env}), "--output", "text", "--query", "LastUpdateStatus")
     aws("lambda", "wait", "function-updated", "--function-name", FUNCTION)
 
@@ -189,6 +218,7 @@ def main() -> int:
                     flush=True,
                 )
             payload.unlink()
+    restore_env()
     if args.out:
         args.out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0 if all(r["status"] == 200 for r in results) else 1
