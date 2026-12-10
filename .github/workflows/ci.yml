@@ -1,0 +1,134 @@
+name: CI
+
+# AWS, DB, 시크릿을 쓰지 않는다. 배포는 수동이다.
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 필수 체크로 지정할 때 쓰는 이름: lambda-worker (Lambda 런타임과 같은 Python 3.12)
+  lambda-worker:
+    name: lambda-worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            lambda-worker/requirements.txt
+            lambda-worker/requirements-dev.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: lambda-worker/tests/pdfjs_check/package-lock.json
+
+      # 테스트가 /usr/share/fonts/truetype/nanum/NanumGothic.ttf 를 찾는다(synthetic_images.py).
+      - name: 한글 폰트 설치
+        run: sudo apt-get install -y --no-install-recommends fonts-nanum
+
+      - name: 의존성 설치
+        run: pip install -r lambda-worker/requirements.txt -r lambda-worker/requirements-dev.txt
+
+      - name: pdfjs_check 의존성 설치
+        run: npm ci --prefix lambda-worker/tests/pdfjs_check
+
+      - name: ruff
+        run: ruff check lambda-worker scripts
+
+      - name: pytest
+        run: pytest lambda-worker -q -rs
+
+  # 개발자 로컬(Python 3.10)과 동작이 같은지 확인하는 보조 잡. 필수 체크 대상이 아니다.
+  lambda-worker-py310:
+    name: lambda-worker-py310
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: |
+            lambda-worker/requirements.txt
+            lambda-worker/requirements-dev.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: lambda-worker/tests/pdfjs_check/package-lock.json
+
+      - name: 한글 폰트 설치
+        run: sudo apt-get install -y --no-install-recommends fonts-nanum
+
+      - name: 의존성 설치
+        run: pip install -r lambda-worker/requirements.txt -r lambda-worker/requirements-dev.txt
+
+      - name: pdfjs_check 의존성 설치
+        run: npm ci --prefix lambda-worker/tests/pdfjs_check
+
+      - name: ruff
+        run: ruff check lambda-worker scripts
+
+      - name: pytest
+        run: pytest lambda-worker -q -rs
+
+  # 필수 체크로 지정할 때 쓰는 이름: backend
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ec2-backend/requirements.txt
+
+      - name: 의존성 설치
+        run: pip install -r ec2-backend/requirements.txt ruff pytest
+
+      # 기본 규칙으로 올리는 것은 백엔드 담당 결정이다(ruff 0.17 기본 규칙에서 I001, BLE001 위반이 있다).
+      # 지금은 문법 오류와 정의되지 않은 이름 같은 치명적 항목만 검사한다.
+      - name: ruff (치명적 항목만)
+        run: ruff check ec2-backend --select E9,F63,F7,F82
+
+      - name: 컴파일 검사
+        run: python -m compileall -q ec2-backend
+
+      # DB·AWS 환경변수 없이 앱을 import 한다. DATABASE_URL이 없으면 연결 풀을 만들지 않는다.
+      - name: import 스모크 검사
+        working-directory: ec2-backend
+        run: python -c "import main; print('import ok:', main.app.title)"
+
+      # 테스트가 없으면(종료 코드 5) 실패로 치지 않는다. 추가되면 자동으로 돈다.
+      - name: pytest
+        run: |
+          set +e
+          pytest ec2-backend -q
+          code=$?
+          if [ "$code" -eq 5 ]; then
+            echo "ec2-backend에 테스트가 없다. 건너뜀."
+            exit 0
+          fi
+          exit "$code"
