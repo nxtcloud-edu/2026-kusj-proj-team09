@@ -2,7 +2,7 @@
 
 > 고려대학교 세종 AI 팀 프로젝트 · Team 09
 
-한국어 문서와 이미지 속 개인정보(주민등록번호, 전화번호, 주소, 이름, 계좌번호, 얼굴 등)를 **원본을 서버에 두지 않고** 자동으로 가려 주는 웹 서비스입니다. 서버(AWS **EC2 · Lambda**)는 개인정보 위치만 찾아 주고, 마스킹 합성은 사용자 브라우저에서 합니다. 모든 AI 추론은 서울 리전 Lambda 안에서 오픈소스 ONNX 모델로 수행하고, **S3 · RDS**는 선택 보관과 작업 기록에 씁니다.
+한국어 문서와 이미지 속 개인정보(주민등록번호, 전화번호, 주소, 이름, 계좌번호, 얼굴 등)를 **원본을 서버에 두지 않고** 자동으로 가려 주는 웹 서비스입니다. 서버(AWS **EC2 · Lambda**, 프론트는 **Amplify**, 진입점은 **API Gateway**)는 개인정보 위치만 찾아 주고, 마스킹 합성은 사용자 브라우저에서 합니다. 모든 AI 추론은 외부 AI API 없이 Lambda 안에서 오픈소스 ONNX 모델로 수행하고, **S3 · RDS**는 선택 보관과 작업 기록에 씁니다.
 
 ## 목차
 
@@ -60,26 +60,33 @@
 
 ```mermaid
 flowchart LR
-    U["사용자 브라우저<br/>원본 보관 · 마스킹 합성"] -- "HTTPS (분석용 사본)" --> N
+    U["사용자 브라우저<br/>원본 보관 · 마스킹 합성"]
 
-    subgraph VPC["VPC (ap-northeast-2)"]
-        subgraph PUB[Public Subnet]
-            N[EC2<br/>Nginx + FastAPI]
+    subgraph AWS["AWS us-east-1"]
+        A["Amplify Hosting<br/>정적 프론트<br/>(기본 도메인, HTTPS)"]
+        G["API Gateway HTTP API<br/>HTTPS 종단 (기본 도메인)<br/>통합 타임아웃 30초"]
+        subgraph VPC["기본 VPC (Public Subnet만 사용)"]
+            N["EC2 t3.small<br/>Nginx + FastAPI"]
+            R[("RDS PostgreSQL<br/>퍼블릭 액세스 + 보안 그룹")]
         end
-        subgraph PRI[Private Subnet]
-            R[(RDS<br/>PostgreSQL)]
-        end
+        L["Lambda (zip, ARM64)<br/>OCR · NER · 얼굴 탐지<br/>(좌표만 반환)"]
+        S[("S3<br/>보관 결과물<br/>SSE-S3 · 1일 Lifecycle")]
     end
 
+    U -- "정적 파일 (HTTPS)" --> A
+    U -- "HTTPS (분석용 사본)" --> G
+    G -- "HTTP 프록시 (80)" --> N
     N -- "작업 기록" --> R
-    N -- "Invoke (RequestResponse)" --> L["Lambda 컨테이너<br/>OCR · NER · 얼굴 탐지<br/>(좌표만 반환)"]
-    N -. "Presigned URL 서명 · 삭제" .-> S[(S3<br/>보관 결과물<br/>SSE-S3 · 1일 Lifecycle)]
+    N -- "Invoke (RequestResponse)" --> L
+    N -. "Presigned URL 서명 · 삭제" .-> S
     U -- "Presigned POST 업로드 · GET 다운로드<br/>(보관을 선택한 경우)" --> S
 ```
 
 | 구성 요소 | 역할 |
 | :--- | :--- |
 | 브라우저 | 원본 보관, 분석용 사본 생성, 미리보기, 보정, 마스킹 합성, 결과 파일 생성 |
+| Amplify | 정적 프론트엔드 호스팅 (기본 도메인, HTTPS) |
+| API Gateway | HTTPS 종단, EC2로 프록시 (통합 타임아웃 30초) |
 | EC2 | 웹 서빙, 업로드 검증, 작업 관리 API, Presigned URL 발급 |
 | Lambda | 개인정보 탐지와 마스킹 다각형 계산 (요청 시에만 실행, 저장소 권한 없음) |
 | S3 | 사용자가 보관을 선택한 결과물만 암호화 저장, 24시간 후 자동 삭제 |
@@ -94,7 +101,7 @@ flowchart LR
 | 프론트엔드 | HTML, CSS, JavaScript, Canvas, PDF.js, pdf-lib |
 | 백엔드 | Python, FastAPI, PostgreSQL, boto3 |
 | AI 워커 | RapidOCR (PP-OCRv5 한국어), KoELECTRA NER (INT8 ONNX), YuNet, OpenCV, PyMuPDF, ONNX Runtime |
-| 인프라 | AWS EC2, Lambda (ARM64 컨테이너), S3, RDS, ECR, Secrets Manager, Nginx, Let's Encrypt |
+| 인프라 | AWS Amplify, API Gateway (HTTP API), EC2, Lambda (ARM64 zip), S3, RDS, Nginx. 리전 `us-east-1` ([10](./docs/10-hackathon-aws-constraints.md)) |
 
 ## 7. 설계 문서
 
@@ -121,11 +128,13 @@ flowchart LR
 ├── scripts/
 │   └── export_ner_onnx.py     # KoELECTRA ONNX 변환 및 INT8 양자화 (로컬 1회)
 ├── lambda-worker/
-│   ├── Dockerfile             # ARM64 Lambda 컨테이너
+│   ├── build_zip.*            # ARM64 Lambda zip 빌드 스크립트 (이름과 위치는 #25에서 확정)
 │   ├── models/ner/            # model_int8.onnx, tokenizer.json, id2label.json
 │   ├── pii_detector.py        # 정규식 + 앵커 + NER 탐지
 │   ├── lambda_function.py     # 탐지 라우터, 마스킹 다각형 계산, 좌표 반환
 │   └── tests/
+├── infra/
+│   └── scripts/               # AWS CLI 배포·복구 스크립트 (프론트 배포, API Gateway 통합 URI 갱신 등)
 ├── ec2-backend/
 │   ├── requirements.txt
 │   ├── main.py                # FastAPI: 검증, RDS/Lambda 연동, Presigned URL
@@ -141,8 +150,8 @@ flowchart LR
 
 | 주차 | 마일스톤 | 목표 |
 | :--- | :--- | :--- |
-| 1주차 | 설계 동결 및 기반 구축 | API·Lambda 계약 확정, VPC/S3/RDS 구성, 모델·좌표 프로토타입, 테스트 문서셋 |
-| 2주차 | 핵심 모듈 병렬 구현 | IAM/ECR, 탐지 모듈, 백엔드 API(Mock Lambda), 업로드·분석용 사본·미리보기 UI |
+| 1주차 | 설계 동결 및 기반 구축 | API·Lambda 계약 확정, 기본 VPC·S3·RDS 구성, 모델·좌표 프로토타입, 테스트 문서셋 |
+| 2주차 | 핵심 모듈 병렬 구현 | IAM 역할 확인, 탐지 모듈, 백엔드 API(Mock Lambda), 업로드·분석용 사본·미리보기 UI |
 | 3주차 | AWS 통합 연동 및 합성 | Lambda 배포, HTTPS, 실제 Lambda 연동, 보정 에디터, 브라우저 합성·다운로드, 결과 보관 |
 | 4주차 | 보안 검증 및 발표 준비 | 보안 점검, 오탐/미탐 개선, 예외 처리·부하 테스트, 통합 QA, 발표 리허설 |
 
