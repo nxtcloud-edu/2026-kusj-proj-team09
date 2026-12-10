@@ -43,7 +43,7 @@ powershell -NoProfile -File infra/scripts/update-api-integration.ps1   # EC2 공
 | 실제 요청의 CORS 헤더 | 허용 Origin의 `GET /health`는 `access-control-allow-origin`이 붙고, 다른 Origin은 붙지 않는다 |
 | 30초 초과 요청 | **`503`** `{"message":"Service Unavailable"}`, 30.6초에 종료. 504가 아니다(아래 참고) |
 | EC2 `reboot` 후 IP | 같은 IP 유지(`3.82.103.105`, 같은 퍼블릭 DNS). 재부팅 후 Nginx가 자동으로 올라오고 API Gateway `/health`가 200 |
-| IP 변경 후 스크립트 한 번으로 복구 | **실제 중지/시작은 하지 않았다.** 통합 URI를 존재하지 않는 DNS로 바꿔 `/health`가 `500`이 되게 한 뒤 `update-api-integration.ps1`을 한 번 실행하니 `200`으로 복구됐다 |
+| IP 변경 후 스크립트 한 번으로 복구 | 충족. 실제 중지/시작으로 확인했다(아래 "중지/시작 시험"). 그 전에는 통합 URI를 잘못된 DNS로 바꾼 모의 시험도 했다 |
 
 ### 30초 초과 시험 방법
 
@@ -55,12 +55,34 @@ EC2에서 포트 8000에 35초 뒤 응답하는 임시 서버를 `timeout 120`�
 - 백엔드의 `WORKER_TIMEOUT`(504): 백엔드가 자기 오류 형식(`docs/05-api.md`)의 JSON으로 응답한다. 상태 코드가 다르므로(503과 504) 구분할 수 있다. 프론트는 `503`이면서 본문이 `{"message":"Service Unavailable"}`일 때 게이트웨이 타임아웃으로 취급하면 된다.
 - 통합 타임아웃(30초)은 Lambda 타임아웃(60초)보다 짧다. 30초를 넘기는 PDF는 사용자에게 503으로 보인다. 페이지 상한은 #26 측정 뒤에 정한다.
 
+### 중지/시작 시험 (실제)
+
+대상은 `kusj-dl-18-api`(`i-024cd28c383781dac`) 한 대다.
+
+| 단계 | 결과 | 경과 |
+| :--- | :--- | :--- |
+| 중지 전 | `running`, `3.82.103.105`, API Gateway `/health` 200 | 0초 |
+| `stop-instances` → `stopped` | 완료 | 약 39초 |
+| `start-instances` → `running` | 완료 | 약 61초 |
+| 상태 검사 통과(`instance-status-ok`) | 완료 | 약 262초 |
+| 새 공인 IP | `18.212.39.164` (`ec2-18-212-39-164.compute-1.amazonaws.com`)로 **바뀜** | |
+| IP가 바뀐 상태에서 API Gateway `/health` | `503` (통합 URI가 옛 DNS를 가리킴) | 약 268초 |
+| `update-api-integration.ps1` 한 번 실행 | `Integration updated: ...3-82-103-105... -> ...18-212-39-164...` | 수 초 |
+| 복구 후 API Gateway `/health` | `200 {"status":"ok","stub":true}` | |
+
+중지 상태에서 서비스는 약 4분 반(상태 검사 통과까지 포함) 내려가 있었고, 스크립트를 실행하면 바로 복구된다. 시작 직후에는 IP 변경 감지 자동화가 없으므로 중지/시작 뒤에는 스크립트를 직접 실행해야 한다.
+
+중지/시작 뒤에도 유지된 설정(새 IP로 SSH 접속해 확인):
+
+- Nginx: `active`, `enabled`로 자동 기동
+- 스왑: `swapon --show` 비어 있고 `/swapfile`이 없으며 `/etc/fstab`에 활성 스왑 항목 없음
+- 자동 종료 타이머 `auto-shutdown.timer`: `inactive`, `disabled`(비활성 유지). 되돌리기는 `infra/docs/11-ec2.md`의 "운영 주의"에 있다(`sudo systemctl enable --now auto-shutdown.timer`)
 ## 한계
 
 - EC2 공인 IP로 API Gateway를 거치지 않고 직접 접근할 수 있다(보안 그룹이 80을 전체에 연다). MVP에서는 허용한다.
 - 비허용 Origin은 서버가 거부하지 않고 CORS 헤더를 주지 않을 뿐이다. `curl`로는 어떤 Origin이든 요청을 보낼 수 있다.
 - 액세스 로그를 켜지 않았다. 켜면 요청 ID, 경로, 상태 코드, 지연 시간만 남기도록 설정해야 한다. 지금은 필요 없다.
-- IP 변경 복구는 실제 중지/시작으로 확인하지 않았다. 인스턴스를 중지하지 않는 운영이 전제다.
+- 중지/시작 뒤 IP가 바뀌면 `update-api-integration.ps1`을 직접 실행해야 한다(자동 감지 없음). 인스턴스를 중지하지 않는 운영을 권장한다.
 - API Gateway 요청 크기 한도는 10MB이며 4MB 업로드는 통과한다.
 
 ## 정리
