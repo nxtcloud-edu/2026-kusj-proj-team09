@@ -8,8 +8,10 @@
 
 | 항목 | 규칙 |
 | :--- | :--- |
-| Base URL | `https://{도메인}/api/v1` |
-| 전송 | HTTPS만 허용 |
+| Base URL | `https://{api-id}.execute-api.us-east-1.amazonaws.com/api/v1` (API Gateway HTTP API 기본 도메인. 커스텀 도메인 없음) |
+| 전송 | HTTPS만 허용 (API Gateway가 TLS 종단) |
+| CORS | 허용 출처는 Amplify 앱 기본 도메인 하나(`*` 금지). 메서드 `GET, POST, DELETE, OPTIONS`, 헤더 `Content-Type, X-Client-Id` |
+| 요청 시간 한도 | API Gateway 통합 타임아웃 30초. 초과하면 API Gateway가 504를 반환하며, 백엔드가 반환하는 `WORKER_TIMEOUT`(504)과 다름 ([03. 4.1절](./03-architecture.md#41-알려진-한계)) |
 | 사용자 식별 | 로그인 없음. 프론트엔드가 최초 접속 시 UUID v4를 만들어 `localStorage`에 저장하고 모든 요청에 `X-Client-Id` 헤더로 보냄. 서버는 UUID 형식이 아니면 400을 반환하고, 작업 조회·보관·삭제 시 `client_id` 일치 여부를 확인 |
 | 응답 형식 | `application/json; charset=utf-8` |
 | 시간 | ISO 8601 UTC (`2026-03-02T09:00:00Z`) |
@@ -214,7 +216,7 @@ DB 연결에 실패하면 `503`과 `"status": "degraded"`를 반환합니다.
 ```json
 {
   "upload": {
-    "url": "https://{bucket}.s3.ap-northeast-2.amazonaws.com/",
+    "url": "https://{bucket}.s3.us-east-1.amazonaws.com/",
     "fields": {
       "key": "results/550e8400-....pdf",
       "Content-Type": "application/pdf",
