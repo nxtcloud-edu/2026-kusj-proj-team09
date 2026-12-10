@@ -97,6 +97,12 @@ if ($PruneOnly) {
 
 # 1. 설치
 if (-not $SkipInstall) {
+    # pip 22 이하는 --target 설치 때 대상(--python-version)이 아니라 실행 중인 Python으로 Requires-Python을 검사해
+    # Python 3.11+ 전용 휠(onnxruntime 1.27 등)을 받지 못한다. pip 23 이상을 요구한다.
+    $pipVer = ((& $Python -m pip --version --disable-pip-version-check 2>$null) | Select-Object -First 1) -replace '^pip (\d+)\..*$', '$1'
+    if ([int]$pipVer -lt 23) {
+        throw "pip $pipVer 은 너무 오래됐다. -Python 으로 pip 23 이상인 Python(예: py -3.12 이상)을 지정하거나 pip을 올린다."
+    }
     Remove-IfExists $Pkg
     New-Item -ItemType Directory -Force -Path $Pkg | Out-Null
     $req = if ($Requirements) { $Requirements } else { Join-Path $Root 'lambda-worker\requirements.txt' }

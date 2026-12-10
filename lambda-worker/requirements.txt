@@ -1,4 +1,6 @@
-onnxruntime
+# onnxruntime: see lambda-worker/README.md (Lambda ARM64 needs 1.27.0; <=1.26 crashes, >=1.29 telemetry)
+onnxruntime==1.27.0; python_version >= "3.11"
+onnxruntime; python_version < "3.11"
 tokenizers
 opencv-python-headless
 numpy
