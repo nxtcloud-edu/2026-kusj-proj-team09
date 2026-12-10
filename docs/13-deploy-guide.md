@@ -92,52 +92,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Ta
 - 결과 URL은 항상 `https://main.dnll8yggcu2wb.amplifyapp.com`입니다. 같은 명령을 다시 실행하면 재배포됩니다. 보통 15초 안에 끝납니다.
 - Amplify 앱(`dnll8yggcu2wb`)은 삭제 권한이 없어서 새로 만들지 않고 이 앱을 계속 씁니다.
 
-### 3.1 프론트가 API 주소를 얻는 방법 (권장안)
+### 3.1 프론트가 API 주소를 얻는 방법
 
-현재 `frontend/js/api.js`는 `const API_BASE_URL = "/api/v1";`로 **상대 경로**를 씁니다. Amplify 도메인에서 이 경로는 Amplify로 가므로 그대로는 API에 닿지 않습니다. 두 방식을 시험했습니다.
+프론트는 **API Gateway의 전체 주소를 직접** 호출합니다. 주소는 `frontend/config.js` 한 곳에 있습니다.
 
-| | (a) Amplify 200 rewrite | (b) `config.js`의 절대 URL + CORS |
-| :--- | :--- | :--- |
-| 방법 | Amplify가 `/api/<*>`를 API Gateway로 대신 전달 | 프론트가 `https://<api-id>.execute-api...`를 직접 호출 |
-| 프론트 코드 수정 | **없음** (`API_BASE_URL = "/api/v1"` 그대로) | 필요 (아래) |
-| CORS | 필요 없음(같은 출처) | 필요(API Gateway에 이미 설정됨) |
-| 시험 | 아래 표 | 구현하지 않음 |
-
-**권장: (a) Amplify 200 rewrite.** 프론트 코드를 바꾸지 않고, CORS 오류가 생길 수 없고, 로컬 개발(`/api/v1`을 프록시)과 배포 환경의 호출 경로가 같습니다.
-
-(a) 시험 결과 (앱 `dnll8yggcu2wb`에 규칙을 임시로 넣고 확인한 뒤 원래대로 되돌렸습니다):
-
-| 확인 | 결과 |
-| :--- | :--- |
-| `GET https://main.dnll8yggcu2wb.amplifyapp.com/api/health` | `200` `{"status":"ok","via":"api"}` |
-| 4MB `POST /api/v1/upload` | `200` `{"bytes":4194304}` (본문이 그대로 전달됨) |
-| 25초, 29초 걸리는 응답 | `200` (25.3초, 29.3초) |
-| 35초 걸리는 응답 | `503` `{"message":"Service Unavailable"}` (API Gateway 30초 한도, 직접 호출과 같음) |
-| `DELETE`, 쿼리 문자열(`?x=1`), `X-Client-Id` 헤더 | 그대로 전달됨 (`DELETE`는 백엔드의 `405`가 그대로 돌아옴) |
-| 응답 헤더 | `apigw-requestid`, `Server: nginx`가 보이고 `X-Cache: Miss from cloudfront`. 캐시되지 않음(같은 `GET`을 3번 보내도 모두 Miss) |
-| `/api` 밖 경로(`/`, `/index.html`) | 평소처럼 정적 사이트가 응답 |
-| 프론트를 다시 배포한 뒤 | 규칙이 유지됨 |
-
-한계: 응답 한도(30초)는 같고 중간 경유 한 단계가 늘어납니다. S3 업로드(Presigned POST)는 이 경로를 쓰지 않고 브라우저가 S3로 직접 보내므로, S3 CORS(허용 Origin은 Amplify 도메인 하나)는 그대로 필요합니다.
-
-**채택하려면** 규칙을 한 번 켭니다(앱 설정이 바뀝니다. 팀 합의 후 실행). 이미 있는 다른 규칙은 유지되고, 켜기 전 상태는 `%USERPROFILE%\.kusj\amplify-rules-backup.json`에 저장됩니다.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/set-amplify-rewrite.ps1 -Action Apply
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/set-amplify-rewrite.ps1 -Action Show
-# 되돌리기
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/set-amplify-rewrite.ps1 -Action Remove
+```js
+window.APP_CONFIG = { API_BASE_URL: "https://mgzull8te6.execute-api.us-east-1.amazonaws.com/api/v1" };
 ```
 
-현재(이 문서 작성 시점) 앱에는 규칙이 **없습니다.** 규칙은 켜기 전에는 동작하지 않습니다.
-
-**프론트 담당이 할 일(권장안 기준): 없음.** `API_BASE_URL = "/api/v1"`을 유지합니다. 다만 EC2 직접 주소나 API Gateway 주소를 코드에 하드코딩하지 않습니다.
-
-**(b)를 쓰게 된다면** 프론트에서 필요한 변경은 두 가지입니다(이번에는 구현하지 않았습니다).
-
-1. `index.html`에서 앱 스크립트보다 먼저 `<script src="config.js"></script>`를 넣습니다. 배포 때 `-ApiBaseUrl https://mgzull8te6.execute-api.us-east-1.amazonaws.com`을 주면 `deploy-frontend.ps1`이 배포용 복사본의 `config.js`를 `window.APP_CONFIG = { apiBaseUrl: '...' }`로 만들어 줍니다(`infra/amplify-placeholder/config.js` 참고).
-2. `api.js`의 한 줄을 `const API_BASE_URL = ((window.APP_CONFIG && window.APP_CONFIG.apiBaseUrl) || "") + "/api/v1";`로 바꿉니다.
-
+- `frontend/index.html`이 앱 스크립트보다 먼저 `config.js`를 읽고, `frontend/js/api.js`가 `window.APP_CONFIG.API_BASE_URL`을 `API_BASE_URL`로 씁니다.
+- **API Gateway 주소는 EC2를 중지했다가 시작해도 바뀌지 않습니다.** 바뀌는 것은 EC2의 공인 IP뿐이고, 그건 `update-api-integration.ps1`이 API Gateway 안쪽 연결만 고칩니다. 그래서 `config.js`는 EC2 때문에 고칠 일이 없습니다.
+- 로컬에서 같은 출처로 띄워 개발할 때는 `config.js`를 지우거나 비우면 `api.js`가 상대 경로 `/api/v1`로 돌아갑니다.
+- `config.js`에는 비밀 값을 넣지 않습니다(API 주소는 공개 주소입니다).
+- 다른 도메인에서 호출하므로 **CORS**를 씁니다. API Gateway는 허용 Origin이 `https://main.dnll8yggcu2wb.amplifyapp.com` 하나, 메서드 `GET, POST, DELETE, OPTIONS`, 헤더 `Content-Type, X-Client-Id`입니다. 프론트가 이 범위를 벗어나는 메서드나 커스텀 헤더를 새로 보내면 브라우저가 프리플라이트에서 막습니다. 새 헤더가 필요하면 인프라 담당에게 알려 주세요.
+- 결과물 보관의 S3 업로드(Presigned POST)는 브라우저가 S3로 직접 보내며 S3 CORS(허용 Origin 같은 도메인, `POST`)를 씁니다.
+- 참고: Amplify 200 rewrite(`/api/<*>` 프록시)도 시험했습니다(GET, 4MB POST, 29초 응답 통과, 시험 뒤 원복). 프론트가 전체 주소를 쓰기로 해서 **채택하지 않았고** 앱에는 규칙이 없습니다.
 ## 4. 백엔드 배포 (EC2)
 
 ### 4.1 환경 변수 파일 만들기 (처음 한 번)
@@ -234,7 +203,7 @@ zip 방식입니다(컨테이너 이미지와 레이어는 쓸 수 없음).
 | `ssh`가 `Connection timed out` | 내 공인 IP가 22번 포트에 등록되지 않았습니다. 1.3을 실행합니다. EC2가 중지됐다면 `status.ps1`에서 확인합니다. |
 | EC2를 중지했다가 시작한 뒤 API가 `503`/`500` | 공인 IP가 바뀌어 API Gateway가 옛 주소를 봅니다. `powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/update-api-integration.ps1`을 한 번 실행합니다(`status.ps1`이 불일치를 알려 줍니다). `reboot`는 IP가 안 바뀝니다. |
 | 요청이 약 30초에 `503 {"message":"Service Unavailable"}` | API Gateway 통합 타임아웃 30초(504 아님). 백엔드가 직접 내는 `WORKER_TIMEOUT`은 `504`입니다. 처리 시간을 줄이거나 쪽수를 줄입니다. |
-| 브라우저에서 CORS 오류 | 프론트가 API Gateway를 절대 URL로 부르는 경우입니다. 허용 Origin은 `https://main.dnll8yggcu2wb.amplifyapp.com` 하나입니다(3.1의 (a)를 쓰면 CORS 자체가 없습니다). Origin 주소가 다르면 `setup-api-gateway.ps1 -Origin`, S3는 `set-results-cors.ps1 -Origin`. |
+| 브라우저에서 CORS 오류 | 개발자 도구 Network 탭에서 실패한 요청의 **Origin**과 요청 헤더를 봅니다. 허용 Origin은 `https://main.dnll8yggcu2wb.amplifyapp.com` 하나(로컬 `localhost`는 허용되지 않음)이고, 허용 메서드는 `GET, POST, DELETE, OPTIONS`, 허용 헤더는 `Content-Type, X-Client-Id`뿐입니다. 이 밖의 메서드나 헤더(`Authorization` 등)를 보내면 막힙니다. 요청이 `/api/v1`로 상대 경로로 가고 있다면 `frontend/config.js`가 로드되지 않은 것입니다. Origin 주소를 바꿔야 하면 `setup-api-gateway.ps1 -Origin`, S3는 `set-results-cors.ps1 -Origin`. |
 | `413 Request Entity Too Large` | Nginx 본문 한도 5MB(`client_max_body_size`)를 넘었습니다. 서버로 보내는 파일은 4MB 이하여야 합니다. |
 | `AccessDenied`, `UnauthorizedOperation`, `explicit deny ... ControlOnlyOwnResources` | 만든 지 1분 안의 리소스이거나, 이 계정에 권한이 없는 동작입니다. 1분 뒤 다시 하고, 계속되면 오류의 정책 이름을 적어 팀에 알립니다(우회하지 않습니다). |
 | zip이 `250MB 한도`를 넘는다고 거부됨 | 큰 항목 목록에서 불필요한 패키지를 뺍니다. 레이어는 삭제 권한이 없어 만들지 않습니다. |

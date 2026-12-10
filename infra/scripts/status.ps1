@@ -4,7 +4,7 @@
 .DESCRIPTION
   - EC2: state, public IP and DNS, auto-shutdown timer, Nginx and kusj-backend service state (over SSH)
   - API Gateway: integration URI vs the current EC2 DNS (mismatch -> run update-api-integration.ps1), /health
-  - Amplify: last deployment job and the site URL, rewrite rules
+  - Amplify: last deployment job and the site URL
   - Lambda: CodeSha256, memory, timeout, environment variable KEY NAMES only
 .PARAMETER NoSsh
   Skip the SSH checks (EC2 timer and service state).
@@ -87,8 +87,6 @@ Try-Do 'Amplify' {
     $job = Invoke-Aws @('amplify', 'list-jobs', '--app-id', $AmplifyAppId, '--branch-name', $AmplifyBranch, '--max-results', '1',
         '--query', 'jobSummaries[0].{id:jobId,status:status,start:startTime,end:endTime}', '--output', 'json') | ConvertFrom-Json
     if ($job) { Write-Host ("last job:   #{0} {1} (started {2}, ended {3})" -f $job.id, $job.status, $job.start, $job.end) } else { Write-Host 'last job:   none' }
-    $rules = Invoke-Aws @('amplify', 'get-app', '--app-id', $AmplifyAppId, '--query', 'app.customRules[].[source,target,status]', '--output', 'text')
-    if ($rules) { Write-Host "rewrite:    $(($rules -replace '\s+', ' '))" } else { Write-Host 'rewrite:    none (no /api proxy rule)' }
 }
 
 # ---- Lambda
