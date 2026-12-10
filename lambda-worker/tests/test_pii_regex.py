@@ -233,3 +233,12 @@ def test_여러_유형이_섞인_문장은_시작_순서로_반환():
     assert [s.start for s in spans] == sorted(s.start for s in spans)
     assert all(isinstance(s, Span) and s.source == "REGEX" for s in spans)
     assert all(text[s.start : s.end] for s in spans)
+
+
+def test_날짜로_시작하는_숫자_묶음은_계좌가_아니다():
+    # OCR이 날짜와 시각 사이 공백을 빠뜨린 경우
+    assert [s.type for s in detect_regex("결제일시:2025-03-0912:30:00")] == []
+    assert [s.type for s in detect_regex("1999-12-31-1234")] == []
+    # 날짜가 아닌 계좌 형태는 그대로 잡는다
+    assert [s.type for s in detect_regex("입금 123-456-789012")] == ["ACCOUNT"]
+    assert [s.type for s in detect_regex("2025-13-0912")] == ["ACCOUNT"]  # 13월은 날짜가 아님
