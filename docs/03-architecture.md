@@ -2,22 +2,29 @@
 
 ## 1. 구성도
 
+해커톤 AWS 제한([10](./10-hackathon-aws-constraints.md))에 맞춘 구성 A입니다. 프론트는 Amplify, API 진입점은 API Gateway HTTP API이며, 그 뒤에 EC2(Nginx + FastAPI)와 Lambda를 둡니다. 리전은 `us-east-1`만 사용할 수 있습니다.
+
 ```mermaid
 flowchart LR
-    U["사용자 브라우저<br/>원본 보관 · 마스킹 합성"] -- "HTTPS (분석용 사본)" --> N
+    U["사용자 브라우저<br/>원본 보관 · 마스킹 합성"]
 
-    subgraph VPC["VPC (ap-northeast-2)"]
-        subgraph PUB[Public Subnet]
-            N[EC2<br/>Nginx + FastAPI]
+    subgraph AWS["AWS us-east-1"]
+        A["Amplify Hosting<br/>정적 프론트<br/>(기본 도메인, HTTPS)"]
+        G["API Gateway HTTP API<br/>HTTPS 종단 (기본 도메인)<br/>통합 타임아웃 30초"]
+        subgraph VPC["기본 VPC (Public Subnet만 사용)"]
+            N["EC2 t3.small<br/>Nginx + FastAPI"]
+            R[("RDS PostgreSQL<br/>퍼블릭 액세스 + 보안 그룹")]
         end
-        subgraph PRI[Private Subnet]
-            R[(RDS<br/>PostgreSQL)]
-        end
+        L["Lambda (zip, ARM64)<br/>OCR · NER · 얼굴 탐지<br/>(좌표만 반환)"]
+        S[("S3<br/>보관 결과물<br/>SSE-S3 · 1일 Lifecycle")]
     end
 
+    U -- "정적 파일 (HTTPS)" --> A
+    U -- "HTTPS (분석용 사본)" --> G
+    G -- "HTTP 프록시 (80)" --> N
     N -- "작업 기록" --> R
-    N -- "Invoke (RequestResponse)" --> L["Lambda 컨테이너<br/>OCR · NER · 얼굴 탐지<br/>(좌표만 반환)"]
-    N -. "Presigned URL 서명 · 삭제" .-> S[(S3<br/>보관 결과물<br/>SSE-S3 · 1일 Lifecycle)]
+    N -- "Invoke (RequestResponse)" --> L
+    N -. "Presigned URL 서명 · 삭제" .-> S
     U -- "Presigned POST 업로드 · GET 다운로드<br/>(보관을 선택한 경우)" --> S
 ```
 
@@ -25,9 +32,11 @@ flowchart LR
 
 | 서비스 | 역할 | 분리 이유 |
 | :--- | :--- | :--- |
+| Amplify | 정적 프론트엔드 호스팅 (기본 도메인 `*.amplifyapp.com`) | 인증서와 도메인 없이 HTTPS를 얻음. 삭제 권한이 없어 새로 만들지 않고 기존 앱을 재사용 |
+| API Gateway | HTTP API. 브라우저의 HTTPS 요청을 받아 EC2 Nginx(80)로 프록시 | ACM, Route 53, ELB를 쓸 수 없어 HTTPS 종단을 맡김. 브라우저(HTTPS)가 HTTP인 EC2를 직접 부르면 혼합 콘텐츠로 차단됨 |
 | 브라우저 | 원본 보관, 분석용 사본 생성, 미리보기, 보정, 마스킹 합성, 결과 파일 생성 | 원본이 기기 밖으로 나가지 않음. 유형 변경과 보정이 서버 왕복 없이 즉시 반영 |
-| EC2 | Nginx 정적 서빙, FastAPI 백엔드 | 업로드 검증, 작업 기록, Presigned URL 발급처럼 항상 응답해야 하는 제어 계층 |
-| Lambda | 컨테이너 기반 개인정보 탐지 워커 | OCR과 AI 추론은 요청 시점에만 CPU와 메모리를 씀. 무상태로 자동 확장하고, 실행이 끝나면 메모리가 격리된 채 사라짐. 저장소 권한이 전혀 없음 |
+| EC2 | Nginx 리버스 프록시, FastAPI 백엔드 | 업로드 검증, 작업 기록, Presigned URL 발급처럼 항상 응답해야 하는 제어 계층 |
+| Lambda | zip 배포(ARM64) 개인정보 탐지 워커. 모델 파일을 zip에 포함 | OCR과 AI 추론은 요청 시점에만 CPU와 메모리를 씀. 무상태로 자동 확장하고, 실행이 끝나면 메모리가 격리된 채 사라짐. 코드에서 S3 등 저장소에 접근하지 않음 |
 | S3 | 사용자가 보관을 선택한 마스킹 결과물 저장소 | 브라우저가 Presigned URL로 직접 올리고 받으므로 백엔드 대역폭을 쓰지 않음. 24시간 후 자동 삭제 |
 | RDS | 작업 기록, 상태, 보관 결과 키 | 사용자별 이력, 탐지 통계, 보관 여부를 관계형 데이터로 저장 |
 
@@ -88,23 +97,37 @@ sequenceDiagram
 
 | 리소스 | 배치 | 보안 그룹·정책 |
 | :--- | :--- | :--- |
-| EC2 | Public Subnet | 인바운드 443, 80(HTTPS 리다이렉트), 관리자 IP 한정 22 |
-| RDS | Private Subnet | 5432를 EC2 보안 그룹에서만 허용 |
+| Amplify | AWS 관리형 | 기본 도메인(`*.amplifyapp.com`)의 HTTPS를 그대로 사용 |
+| API Gateway | AWS 관리형 | HTTP API 기본 도메인(`*.execute-api.us-east-1.amazonaws.com`). `ANY /{proxy+}` → EC2 퍼블릭 DNS 80번 포트. 통합 타임아웃 30초 |
+| EC2 | 기본 VPC의 Public Subnet | 인바운드 80(API Gateway 프록시), 관리자 IP 한정 22. 443은 열지 않음(TLS는 API Gateway가 종단) |
+| RDS | 기본 VPC (퍼블릭 액세스 허용) | Private Subnet을 만들 수 없어 퍼블릭 엔드포인트로 생성. 5432는 EC2 보안 그룹과 관리자 IP만 허용 |
 | Lambda | AWS 관리형 VPC (기본) | VPC에 넣지 않아 NAT Gateway 비용과 Cold Start를 줄임. RDS와 S3에 접근하지 않음 |
-| S3 | - | 퍼블릭 액세스 4개 항목 전체 차단. 버킷 정책으로 `aws:SecureTransport=false` 요청 Deny |
+| S3 | - | 퍼블릭 액세스 차단(요청 보호 정책은 아래 6절). 버킷 정책으로 `aws:SecureTransport=false` 요청 Deny |
 
-## 5. IAM 최소 권한
+> **폐기**: 이전 설계의 Private Subnet 배치(RDS를 EC2 보안 그룹에서만 접근)는 해커톤 계정에서 Private Subnet 권한이 없어 폐기했습니다 ([10. 해커톤 AWS 제한 사항](./10-hackathon-aws-constraints.md)). RDS 퍼블릭 액세스의 보호는 보안 그룹과 DB 계정 비밀번호에 의존합니다.
 
-| 주체 | 권한 | 대상 | 용도 |
+### 4.1 알려진 한계
+
+| 항목 | 내용 | 대응 |
+| :--- | :--- | :--- |
+| 통합 타임아웃 | HTTP API 통합 타임아웃은 최대 30초라 Lambda 타임아웃(60초)보다 짧음. 오래 걸리는 PDF는 API Gateway가 504를 반환할 수 있음 | 페이지 수 상한은 3주차 벤치마크 후 결정 ([09](./09-testing-and-demo.md#3-측정-항목)). 백엔드 `WORKER_TIMEOUT`(504)과 API Gateway의 504를 구분해 기록 |
+| EC2 IP 변동 | Elastic IP 할당이 막혀 있어 EC2를 재시작하면 공개 IP·DNS가 바뀜 | 통합 URI를 갱신하는 스크립트(`infra/scripts/`)로 복구 |
+| EC2 직접 접근 | EC2 공개 주소로 API Gateway를 거치지 않고 접근할 수 있음 | MVP에서는 허용. 접근 통제는 FastAPI의 검증에 의존 |
+| 계정 정책 지연 | 리소스 생성 후 약 1분간 수정·삭제·호출이 거부됨 | 배포 스크립트에 대기와 재시도를 넣음 |
+
+## 5. IAM
+
+해커톤 계정은 새 역할을 만들 수 없어 고정된 역할 두 개만 씁니다 ([10. 3.2절](./10-hackathon-aws-constraints.md#32-권한-부여-방식)). 서비스별 최소 권한 역할 분리는 하지 않으며, 제약 안에서 MVP로 구현합니다.
+
+| 실행 주체 | 역할 | 필요한 동작 | 용도 |
 | :--- | :--- | :--- | :--- |
-| EC2 | `lambda:InvokeFunction` | 워커 함수 | 탐지 호출 |
-| EC2 | `s3:PutObject` | `results/*` | 브라우저 업로드용 Presigned POST 서명 |
-| EC2 | `s3:GetObject` | `results/*` | 다운로드용 Presigned GET 서명, 업로드 확인(HeadObject) |
-| EC2 | `s3:DeleteObject` | `results/*` | 즉시 삭제 |
-| EC2 | `secretsmanager:GetSecretValue` | DB 시크릿 | DB 접속 정보 |
-| Lambda | CloudWatch Logs 쓰기 | 자기 로그 그룹 | 로깅 |
+| EC2 | `SafeInstanceProfile-kusj-dl-18` | `lambda:InvokeFunction` (워커 함수) | 탐지 호출 |
+| EC2 | `SafeInstanceProfile-kusj-dl-18` | S3 `PutObject`, `GetObject`, `DeleteObject` (`results/*`) | Presigned POST·GET 서명, 업로드 확인(HeadObject), 즉시 삭제 |
+| Lambda | `SafeRole-kusj-dl-18` | CloudWatch Logs 쓰기 | 로깅 |
 
-Lambda는 S3 권한이 없습니다. 탐지 결과는 응답으로만 돌려줍니다.
+- 위 동작은 코드가 필요로 하는 범위이며, 두 역할이 실제로 허용하는 범위는 계정 정책을 따릅니다. 부족하면 999 채널에 요청합니다.
+- **Lambda는 코드로 S3에 접근하지 않습니다.** 탐지 결과는 응답으로만 돌려줍니다. `SafeRole`에 S3 권한이 없으므로 모델 파일도 런타임에 내려받지 않고 zip 패키지에 포함합니다.
+- DB 접속 정보는 Secrets Manager를 쓸 수 없어 EC2의 `.env`로 주입합니다 ([07. 데이터베이스](./07-database.md#5-접속-정보-주입)). 자격 증명(Access Key)은 코드와 설정에 넣지 않습니다.
 
 ## 6. S3
 
@@ -124,7 +147,7 @@ results/{job_id}.pdf    # 사용자가 보관한 결과물 (PDF)
 | 퍼블릭 액세스 | 4개 항목 전체 차단 |
 | 전송 | TLS 미사용 요청 Deny |
 | Lifecycle | `results/` 접두사 1일 후 삭제 |
-| CORS | 서비스 도메인에서 `POST`(업로드)만 허용. 다운로드는 링크 이동이라 CORS가 필요 없음 |
+| CORS | 허용 출처는 Amplify 앱 기본 도메인 하나(`*` 금지)에서 `POST`(업로드)만 허용. 다운로드는 링크 이동이라 CORS가 필요 없음 |
 | Presigned POST | 키 고정, `Content-Type` 고정, `content-length-range` 1B~20MB, 5분 만료 |
 | Presigned GET | `attachment`, 5분 만료 |
 
