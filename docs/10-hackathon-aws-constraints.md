@@ -73,13 +73,39 @@ Access Key를 쓰지 않으므로 코드와 설정에 자격 증명을 넣지 �
 
 ## 5. 기존 설계와 어긋나는 부분
 
-아래 항목은 [03. 시스템 아키텍처](./03-architecture.md) 등 기존 문서가 위 제한과 맞지 않을 수 있는 지점입니다. 이 문서는 제한만 기록하며, 설계 변경은 별도 PR로 합니다.
+아래 항목은 기존 문서(서울 리전, Private Subnet, 컨테이너 Lambda 등)가 위 제한과 맞지 않던 지점입니다. 이슈 #62(구성 A 반영)에서 문서를 고쳤으며, 처리 결과를 함께 표시합니다. 근거는 [6절](#6-실측-결과)과 해당 문서에 있습니다.
 
-| 기존 문서 내용 | 제한과의 충돌 |
+| 기존 문서 내용 | 제한과의 충돌 | 상태 |
+| :--- | :--- | :--- |
+| 모든 리소스를 서울 리전(`ap-northeast-2`)에 고정 ([02](./02-privacy-compliance.md), [05](./05-api.md)) | 사용 가능한 리전은 `us-east-1`뿐 | 해소됨: `us-east-1` 사용, 서울 고정 폐기. **남음**: 국외 이전 서사와 운영 시 리전은 팀 결정 필요 ([02](./02-privacy-compliance.md)) |
+| RDS를 Private Subnet에 두고 EC2 보안 그룹에서만 접근 | Private Subnet 권한이 없고 RDS는 퍼블릭 액세스로 생성 | 해소됨: 기본 VPC에 퍼블릭 RDS와 보안 그룹으로 변경 ([03](./03-architecture.md#4-네트워크)). 퍼블릭 노출은 한계로 남음 |
+| Lambda 컨테이너 이미지 | ECR 접근이 `ControlOnlyOwnResources`로 명시적 거부됨 (실측) | 해소됨: zip 배포(ARM64, 압축 해제 250MB 이내, 모델 포함) ([04](./04-detection-pipeline.md)) |
+| 서비스별 IAM 최소 권한 역할 | EC2와 Lambda가 `SafeInstanceProfile-kusj-dl-18`, `SafeRole-kusj-dl-18`만 사용 | 해소됨: 고정 역할 두 개로 변경. **남음**: 서비스별 권한 분리는 불가 ([03](./03-architecture.md#5-iam)) |
+| CloudWatch 로그 기반 운영 | 모니터링 서비스 허용 목록에 없음. Lambda 기본 로그 외 사용 가능 여부 확인 필요 | 남음: 조회 가능 여부는 배포 후 확인하고, 불가하면 로컬 테스트로 대체 ([09](./09-testing-and-demo.md#31-cloudwatch-검증-방법)) |
+| HTTPS와 도메인 ([01](./01-requirements.md) NFR-4) | ACM, Route 53, CloudFront, ELB를 쓸 수 없음 | 해소됨: Amplify와 API Gateway 기본 도메인이 TLS를 종단. 커스텀 도메인과 Let's Encrypt는 사용하지 않음 ([03](./03-architecture.md#4-네트워크)) |
+| Secrets Manager로 DB 접속 정보 주입 | Secrets Manager, SSM Parameter 사용 불가 (실측) | 해소됨: EC2 `.env`로 주입 ([07](./07-database.md#5-접속-정보-주입)) |
+| EC2에서 Nginx로 직접 HTTPS 서비스 | 인증서를 발급할 수 없고, HTTPS 프론트가 HTTP EC2를 부르면 혼합 콘텐츠로 차단됨 | 해소됨: API Gateway HTTP API가 HTTPS를 종단. **남음**: 통합 타임아웃 30초, EC2 재시작 시 IP 변동 ([03](./03-architecture.md#41-알려진-한계)) |
+
+## 6. 실측 결과
+
+구성 A를 정하려고 이 계정에서 직접 확인한 결과입니다. 계정 정책은 바뀔 수 있으므로 배포 전에 다시 확인합니다.
+
+| 항목 | 결과 |
 | :--- | :--- |
-| 모든 리소스를 서울 리전(`ap-northeast-2`)에 고정 ([02](./02-privacy-compliance.md), [05](./05-api.md)) | 사용 가능한 리전은 `us-east-1`뿐 |
-| RDS를 Private Subnet에 두고 EC2 보안 그룹에서만 접근 ([03](./03-architecture.md) 4절) | Private Subnet 권한이 없고 RDS는 퍼블릭 액세스로 생성 |
-| Lambda 컨테이너 이미지 | 허용 서비스 목록에 컨테이너 레지스트리(ECR)가 없음. 사용 가능 여부 확인 필요 |
-| 서비스별 IAM 최소 권한 역할 ([03](./03-architecture.md) 5절) | EC2와 Lambda가 `SafeInstanceProfile-kusj-dl-18`, `SafeRole-kusj-dl-18`만 사용 |
-| CloudWatch 로그 기반 운영 | 모니터링 서비스 허용 목록에 없음. Lambda 기본 로그 외 사용 가능 여부 확인 필요 |
-| HTTPS와 도메인 ([01](./01-requirements.md) NFR-4) | ACM, Route 53, CloudFront, ELB를 쓸 수 없음. 전 구간 HTTPS를 맞출 방법은 API Gateway 또는 Amplify 사용 등으로 별도 검토 필요 |
+| Lambda zip, ARM64, 3,008MB, 60초 | 생성 가능. 압축 해제 한도 250MB |
+| Lambda 컨테이너(ECR) | 불가 (명시적 거부) |
+| Lambda 생성 직후 수정·삭제·호출 | 약 1분 거부 (태그 부여 후 허용) |
+| Lambda Function URL | 가능 |
+| API Gateway HTTP API 통합 타임아웃 | 최대 30초 |
+| Amplify 생성·zip 배포·HTTPS | 가능. **삭제 불가** |
+| S3 암호화, Lifecycle, CORS, TLS 강제 정책, 퍼블릭 읽기, 웹사이트 호스팅 | 설정 가능 (웹사이트 호스팅은 HTTP만) |
+| EC2 `t3.small` | 생성 가능 (허용 AMI + 프로필 + 키) |
+| EC2 `t3.medium`, `t3.large` | 거부 |
+| Elastic IP | 불가 |
+| Secrets Manager, SSM Parameter, ACM, Route 53 | 불가 |
+
+위 결과에 따른 영향은 다음과 같습니다.
+
+- 생성 직후 약 1분은 리소스에 태그가 붙지 않아 수정·삭제가 거부될 수 있으므로, 배포 스크립트에 대기와 재시도를 넣습니다.
+- Amplify 앱은 삭제할 수 없으므로 새로 만들지 않고 기존 앱을 재사용합니다.
+- `t3.medium`이 거부되어 EC2는 `t3.small`을 씁니다. 위 3절의 "`t3.nano`~`t3.medium`" 서술과 실측이 다르므로 실측을 따릅니다.
