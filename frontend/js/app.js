@@ -1,6 +1,6 @@
 /**
  * app.js
- * - #42 업로드 UI + #43 마스킹 유형 선택과 토글(결과 화면 즉시 반영) 통합 컨트롤러
+ * - #42 업로드 UI + #43 유형·개별 토글 + #44 마스킹 미리보기(PDF 페이지 이동, 좌표 스케일, 구분 표시)
  */
 
 import {
@@ -17,6 +17,7 @@ import {
   getPageDetections,
   hitTestDetection,
   isDetectionActive,
+  loadPdfDocument,
   renderPreviewCanvas,
 } from "./mask-controller.js";
 
@@ -53,6 +54,10 @@ const els = {
   resultSection: document.getElementById("result-section"),
   btnNewFile: document.getElementById("btn-new-file"),
   resultMetaBadge: document.getElementById("result-meta-badge"),
+  pdfPageControls: document.getElementById("pdf-page-controls"),
+  btnPrevPage: document.getElementById("btn-prev-page"),
+  pageIndicator: document.getElementById("page-indicator"),
+  btnNextPage: document.getElementById("btn-next-page"),
   btnHoldOriginal: document.getElementById("btn-hold-original"),
   previewCanvas: document.getElementById("preview-canvas"),
   resultTypeList: document.getElementById("result-type-list"),
@@ -64,11 +69,8 @@ const els = {
   btnHistory: document.getElementById("btn-history"),
 };
 
-// 현재 선택되어 분석 준비가 끝난 사본 페이로드
 let preparedPayload = null;
-// "원본 보기" 버튼을 누르고 있는지 여부
 let isHoldingOriginal = false;
-// 유형 코드 -> 한국어 라벨 조회용 맵
 let typeLabelMap = {};
 
 function formatBytes(bytes) {
@@ -98,9 +100,6 @@ function unlockUploadSection() {
   els.disclaimerSection.classList.add("hidden");
 }
 
-/**
- * 업로드 화면의 모든 유형 체크박스와 주민번호 라디오 UI를 appState와 동기화합니다.
- */
 function syncUploadTypeControls() {
   const rrnEnabled = appState.enabledTypes.has("RRN");
   els.chkTypeRrn.checked = rrnEnabled;
@@ -114,9 +113,6 @@ function syncUploadTypeControls() {
   });
 }
 
-/**
- * GET /api/v1/mask-types 결과를 바탕으로 업로드 화면의 마스킹 유형 체크박스를 렌더링합니다.
- */
 async function renderUploadMaskTypes() {
   const maskTypes = await fetchMaskTypes();
   appState.maskTypesMeta = maskTypes;
@@ -131,7 +127,6 @@ async function renderUploadMaskTypes() {
       appState.enabledTypes.add(item.code);
     }
 
-    // RRN은 상단 전용 박스(뒷자리만/전체 옵션 포함)에서 제어하므로 그리드에는 제외
     if (item.code === "RRN") return;
 
     const wrapper = document.createElement("div");
@@ -165,9 +160,6 @@ async function renderUploadMaskTypes() {
   syncUploadTypeControls();
 }
 
-/**
- * 업로드 화면의 [전체 선택] / [전체 해제] 동작 처리 (#43)
- */
 function setAllUploadTypes(selectAll) {
   appState.enabledTypes.clear();
   if (selectAll) {
@@ -177,32 +169,46 @@ function setAllUploadTypes(selectAll) {
 }
 
 /**
- * 결과 화면의 Canvas와 우측 패널(유형별 토글 + 개별 탐지 목록)을 최신 상태로 다시 그립니다.
- * - 서버 요청 없이 브라우저 메모리에서만 즉시 반영됩니다.
+ * PDF 멀티 페이지 이동 컨트롤 UI 갱신 (#44)
  */
-function refreshResultView() {
+function updatePageControls() {
+  const totalPages = appState.job?.page_count || appState.pdfDoc?.numPages || 1;
+  if (appState.job?.file_type === "PDF" && totalPages > 1) {
+    els.pdfPageControls.classList.remove("hidden");
+    els.pageIndicator.textContent = `${appState.currentPage} / ${totalPages} 페이지`;
+    els.btnPrevPage.disabled = appState.currentPage <= 1;
+    els.btnNextPage.disabled = appState.currentPage >= totalPages;
+  } else {
+    els.pdfPageControls.classList.add("hidden");
+  }
+}
+
+/**
+ * 결과 화면의 Canvas와 우측 패널(유형별 건수·토글 + 현재 페이지 개별 탐지 목록)을 최신 상태로 갱신합니다.
+ */
+async function refreshResultView() {
   if (!appState.job) return;
 
-  // 1. 미리보기 Canvas 다시 그리기
-  renderPreviewCanvas(els.previewCanvas, appState, {
-    pageNumber: 1,
+  updatePageControls();
+
+  // 1. 미리보기 Canvas 비동기 렌더링 (이미지 또는 PDF.js 페이지)
+  await renderPreviewCanvas(els.previewCanvas, appState, {
+    pageNumber: appState.currentPage,
     showOriginal: isHoldingOriginal,
     typeLabels: typeLabelMap,
   });
 
-  const detections = getPageDetections(appState.job, 1);
-
-  // 유형별 탐지 건수 집계
+  // 전체 문서 기준 유형별 탐지 건수 집계 (#44: 유형별 탐지 건수 표시)
+  const allDetections = appState.job.detections || [];
   const countsByType = {};
-  detections.forEach((det) => {
+  allDetections.forEach((det) => {
     countsByType[det.type] = (countsByType[det.type] || 0) + 1;
   });
 
-  // 2. 우측 [유형별 토글] 목록 렌더링
+  // 2. 우측 [유형별 토글 및 건수] 목록 렌더링
   els.resultTypeList.innerHTML = "";
   appState.maskTypesMeta.forEach((meta) => {
     const count = countsByType[meta.code] || 0;
-    // 현재 문서에서 1건 이상 탐지된 유형만 우선 표시
     if (count === 0) return;
 
     const row = document.createElement("div");
@@ -218,15 +224,13 @@ function refreshResultView() {
     checkbox.type = "checkbox";
     checkbox.checked = appState.enabledTypes.has(meta.code);
 
-    // 유형 토글 시: 네트워크 요청 없이 해당 유형의 개별 오버라이드를 정리하고 즉시 재렌더링
     checkbox.addEventListener("change", () => {
       if (checkbox.checked) {
         appState.enabledTypes.add(meta.code);
       } else {
         appState.enabledTypes.delete(meta.code);
       }
-      // 유형 전체를 켜고 끌 때는 해당 유형에 걸려있던 개별 오버라이드를 초기화해 직관적으로 반영
-      detections.forEach((det) => {
+      allDetections.forEach((det) => {
         if (det.type === meta.code) {
           appState.toggles.delete(det.id);
         }
@@ -248,16 +252,14 @@ function refreshResultView() {
     mainLine.appendChild(pill);
     row.appendChild(mainLine);
 
-    // 주민등록번호(RRN)인 경우 결과 화면에서도 즉시 [뒷자리만 / 전체] 전환 가능 (#43)
     if (meta.code === "RRN") {
       const sub = document.createElement("div");
       sub.className = "result-rrn-sub";
 
-      const modes = [
+      [
         { value: "BACK_ONLY", label: "뒷자리만" },
         { value: "FULL", label: "전체" },
-      ];
-      modes.forEach((m) => {
+      ].forEach((m) => {
         const rLabel = document.createElement("label");
         rLabel.className = "radio-label";
         const radio = document.createElement("input");
@@ -285,12 +287,13 @@ function refreshResultView() {
     els.resultTypeList.appendChild(row);
   });
 
-  // 3. 우측 [탐지 결과 개별 선택] 목록 렌더링 (유형 설정보다 우선)
+  // 3. 현재 페이지의 [탐지 결과 개별 선택] 목록 렌더링
+  const pageDetections = getPageDetections(appState.job, appState.currentPage);
   els.detectionItemList.innerHTML = "";
   let activeTotal = 0;
   const seqByType = {};
 
-  detections.forEach((det) => {
+  pageDetections.forEach((det) => {
     seqByType[det.type] = (seqByType[det.type] || 0) + 1;
     const active = isDetectionActive(det, appState);
     if (active) activeTotal += 1;
@@ -305,7 +308,6 @@ function refreshResultView() {
     chk.type = "checkbox";
     chk.checked = active;
 
-    // 개별 켜기·끄기: appState.toggles에 저장해 유형 설정보다 우선 적용
     chk.addEventListener("change", () => {
       appState.toggles.set(det.id, chk.checked);
       refreshResultView();
@@ -326,21 +328,18 @@ function refreshResultView() {
     els.detectionItemList.appendChild(itemRow);
   });
 
-  els.activeCountBadge.textContent = `${activeTotal} / ${detections.length} 적용`;
+  els.activeCountBadge.textContent = `${activeTotal} / ${pageDetections.length} 적용`;
 }
 
-/**
- * 결과 화면으로 전환해 미리보기와 토글 패널을 표시합니다.
- */
-function openResultScreen(badgeText) {
+async function openResultScreen(badgeText) {
   els.uploadSection.classList.add("hidden");
   els.resultSection.classList.remove("hidden");
   els.resultMetaBadge.textContent = badgeText;
-  refreshResultView();
+  await refreshResultView();
 }
 
 /**
- * 파일 선택 및 사본 생성 처리 (#42)
+ * 파일 선택 및 사본 생성 처리 (#42 + #44 PDF.js 로드)
  */
 async function handleFileSelected(file) {
   if (!file) return;
@@ -356,6 +355,11 @@ async function handleFileSelected(file) {
     appState.analysis = payload.analysis;
     preparedPayload = payload;
 
+    // PDF인 경우 미리보기 렌더링을 위해 PDF.js로 원본 문서도 메모리에 로드
+    if (payload.fileType === "PDF") {
+      appState.pdfDoc = await loadPdfDocument(file);
+    }
+
     els.selectedFileName.textContent = file.name;
     if (payload.fileType === "IMAGE" && payload.analysis) {
       const a = payload.analysis;
@@ -363,7 +367,8 @@ async function handleFileSelected(file) {
         `이미지 (${a.originalWidth}×${a.originalHeight}px, 원본 ${formatBytes(file.size)}) → ` +
         `EXIF 제거 사본 (${a.analysisWidth}×${a.analysisHeight}px, ${formatBytes(a.copySize)})`;
     } else {
-      els.selectedFileMeta.textContent = `PDF 문서 (${formatBytes(file.size)}) · 원본 그대로 전송`;
+      const pages = appState.pdfDoc?.numPages ?? "?";
+      els.selectedFileMeta.textContent = `PDF 문서 (${pages}페이지, ${formatBytes(file.size)}) · 원본 그대로 전송`;
     }
 
     els.fileSummary.classList.remove("hidden");
@@ -384,9 +389,6 @@ function clearSelectedFile() {
   clearError();
 }
 
-/**
- * 실제 서버(POST /api/v1/jobs) 탐지 요청
- */
 async function handleStartDetection() {
   if (!preparedPayload) return;
   clearError();
@@ -396,8 +398,9 @@ async function handleStartDetection() {
   try {
     const jobResponse = await postDetectionJob(preparedPayload.uploadBlob);
     appState.job = jobResponse;
+    appState.currentPage = 1;
     preparedPayload = null;
-    openResultScreen(`탐지 완료 (${jobResponse.summary?.detected_count ?? 0}건)`);
+    await openResultScreen(`탐지 완료 (총 ${jobResponse.summary?.detected_count ?? 0}건)`);
   } catch (err) {
     els.btnStartDetect.disabled = false;
     showError(err.code, err.message);
@@ -407,20 +410,20 @@ async function handleStartDetection() {
 }
 
 /**
- * 로컬 Mock 데이터로 결과 화면(#43 유형 토글·개별 토글·주민번호 뒷자리만) 즉시 진입
+ * 로컬 Mock 데이터로 미리보기·좌표 스케일(축소 사본 -> 원본)·구분 표시 검증
  */
 async function handleMockPreview() {
   clearError();
   resetWorkState();
-  const { bitmap, mockJob } = await createMockTestSession();
+  const { bitmap, analysis, mockJob, sampleEdits } = await createMockTestSession();
   appState.originalBitmap = bitmap;
+  appState.analysis = analysis;
   appState.job = mockJob;
-  openResultScreen("로컬 Mock 샘플 (네트워크 요청 없음)");
+  appState.edits = sampleEdits;
+  appState.currentPage = 1;
+  await openResultScreen("Mock 미리보기 (0.5배 축소 사본 좌표 → 원본 일치 검증)");
 }
 
-/**
- * 페이지 초기화 및 이벤트 등록
- */
 async function init() {
   getOrCreateClientId();
 
@@ -438,11 +441,11 @@ async function init() {
 
   await renderUploadMaskTypes();
 
-  // 업로드 화면: 전체 선택 / 전체 해제 버튼
+  // 업로드 화면: 전체 선택 / 전체 해제
   els.btnSelectAllTypes.addEventListener("click", () => setAllUploadTypes(true));
   els.btnDeselectAllTypes.addEventListener("click", () => setAllUploadTypes(false));
 
-  // 결과 화면: 전체 선택 / 전체 해제 버튼 (개별 토글 오버라이드도 함께 초기화해 즉시 반영)
+  // 결과 화면: 전체 선택 / 전체 해제
   const setAllResultTypes = (selectAll) => {
     setAllUploadTypes(selectAll);
     appState.toggles.clear();
@@ -451,7 +454,7 @@ async function init() {
   els.btnResultSelectAll?.addEventListener("click", () => setAllResultTypes(true));
   els.btnResultDeselectAll?.addEventListener("click", () => setAllResultTypes(false));
 
-  // 업로드 화면: 주민등록번호 체크박스 및 모드 라디오
+  // 주민등록번호 체크박스 및 모드
   els.chkTypeRrn.addEventListener("change", () => {
     if (els.chkTypeRrn.checked) {
       appState.enabledTypes.add("RRN");
@@ -493,7 +496,22 @@ async function init() {
   els.btnStartDetect.addEventListener("click", handleStartDetection);
   els.btnMockPreview.addEventListener("click", handleMockPreview);
 
-  // 결과 화면: Canvas 위 탐지 영역 직접 클릭 시 개별 켜기·끄기 (#43)
+  // PDF 페이지 이동 버튼 (#44)
+  els.btnPrevPage.addEventListener("click", () => {
+    if (appState.currentPage > 1) {
+      appState.currentPage -= 1;
+      refreshResultView();
+    }
+  });
+  els.btnNextPage.addEventListener("click", () => {
+    const totalPages = appState.job?.page_count || appState.pdfDoc?.numPages || 1;
+    if (appState.currentPage < totalPages) {
+      appState.currentPage += 1;
+      refreshResultView();
+    }
+  });
+
+  // Canvas 위 탐지 영역 직접 클릭 시 개별 켜기·끄기
   els.previewCanvas.addEventListener("click", (e) => {
     if (!appState.job) return;
     const rect = els.previewCanvas.getBoundingClientRect();
@@ -502,7 +520,7 @@ async function init() {
     const canvasX = (e.clientX - rect.left) * scaleToCanvasX;
     const canvasY = (e.clientY - rect.top) * scaleToCanvasY;
 
-    const hit = hitTestDetection(canvasX, canvasY, els.previewCanvas, appState, 1);
+    const hit = hitTestDetection(canvasX, canvasY, els.previewCanvas, appState, appState.currentPage);
     if (hit) {
       const current = isDetectionActive(hit, appState);
       appState.toggles.set(hit.id, !current);
@@ -510,7 +528,7 @@ async function init() {
     }
   });
 
-  // 결과 화면: "원본 보기" 누르고 있는 동안만 검은 채우기 임시 해제
+  // "원본 보기" 누르고 있는 동안만 채우기 끄기 (#44)
   const startHold = () => {
     isHoldingOriginal = true;
     refreshResultView();
@@ -524,7 +542,7 @@ async function init() {
   window.addEventListener("pointerup", endHold);
   els.btnHoldOriginal.addEventListener("pointerleave", endHold);
 
-  // 새 파일 버튼 (메모리 정리 후 업로드 화면 복귀)
+  // 새 파일 버튼
   els.btnNewFile.addEventListener("click", () => {
     clearSelectedFile();
     els.resultSection.classList.add("hidden");
@@ -532,7 +550,7 @@ async function init() {
   });
 
   els.btnHistory.addEventListener("click", () => {
-    showError("INFO", "작업 이력 화면은 다음 이슈(#46)에서 연결됩니다.");
+    showError("INFO", "작업 이력 화면은 다음 이슈(#47)에서 연결됩니다.");
   });
 
   window.addEventListener("beforeunload", (e) => {

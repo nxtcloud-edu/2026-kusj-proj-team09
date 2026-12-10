@@ -1,0 +1,452 @@
+/**
+ * mask-controller.js
+ * - #43 유형·개별 토글 + #44 마스킹 미리보기(이미지/PDF.js 렌더링, 좌표 변환, 상태별 시각 구분)
+ * - 08. 프론트엔드 UX 4장(미리보기·좌표 변환) & 05. REST API 1.3장(좌표계) 기준
+ */
+
+// PDF.js 워커 경로 설정
+if (typeof window !== "undefined" && window.pdfjsLib) {
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+}
+
+/**
+ * 로컬 File(PDF)을 PDF.js 문서 객체로 메모리에 로드합니다.
+ */
+export async function loadPdfDocument(file) {
+  if (!window.pdfjsLib) {
+    throw new Error("PDF.js 라이브러리가 로드되지 않았습니다.");
+  }
+  const arrayBuffer = await file.arrayBuffer();
+  const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
+  return loadingTask.promise;
+}
+
+/**
+ * 개별 탐지 항목(detection)이 현재 활성화(마스킹 대상) 상태인지 판별합니다.
+ * 우선순위: 개별 토글(toggles) > 유형별 켜기/끄기(enabledTypes)
+ */
+export function isDetectionActive(detection, state) {
+  if (state.toggles.has(detection.id)) {
+    return state.toggles.get(detection.id);
+  }
+  return state.enabledTypes.has(detection.type);
+}
+
+/**
+ * 탐지 항목에서 실제로 칠할 다각형(polygon) 좌표를 반환합니다.
+ */
+export function getEffectivePolygon(detection, rrnMode) {
+  if (detection.type === "RRN" && rrnMode === "BACK_ONLY" && detection.parts?.back) {
+    return detection.parts.back;
+  }
+  return detection.polygon;
+}
+
+/**
+ * 특정 페이지(1-based)에 속한 탐지 결과만 필터링하여 반환합니다.
+ */
+export function getPageDetections(job, pageNumber = 1) {
+  if (!job || !Array.isArray(job.detections)) return [];
+  return job.detections.filter((det) => (det.page ?? 1) === pageNumber);
+}
+
+/**
+ * 특정 페이지(1-based)에 속한 사용자 보정 영역(edits)만 필터링하여 반환합니다.
+ */
+export function getPageEdits(edits, pageNumber = 1) {
+  if (!Array.isArray(edits)) return [];
+  return edits.filter((edit) => (edit.page ?? 1) === pageNumber);
+}
+
+/**
+ * 서버 응답 좌표 -> 원본 기준 좌표 -> 미리보기 화면 Canvas 좌표로 바꾸는 배율을 계산합니다.
+ * - 이미지: 서버 좌표(사본 픽셀) × (원본 너비 / 사본 너비) = 원본 픽셀 -> × (화면 표시 너비 / 원본 너비)
+ * - PDF: 서버 좌표(pt) × viewport scale (= 화면 표시 너비 / 페이지 pt 너비)
+ */
+export function getCoordScale(state, pageNumber, canvasWidth, canvasHeight) {
+  const job = state.job;
+  const pageInfo = job?.pages?.find((p) => p.page === pageNumber) || job?.pages?.[0];
+
+  if (job?.file_type === "IMAGE" && state.originalBitmap) {
+    const origW = state.originalBitmap.width;
+    const origH = state.originalBitmap.height;
+    // 서버가 알려준 사본 크기(pages[0].width) 또는 프론트엔드가 기록한 사본 크기 사용
+    const copyW = pageInfo?.width || state.analysis?.analysisWidth || origW;
+    const copyH = pageInfo?.height || state.analysis?.analysisHeight || origH;
+
+    // 1단계: 사본 픽셀 -> 원본 픽셀 배율
+    const copyToOrigX = origW / copyW;
+    const copyToOrigY = origH / copyH;
+
+    // 2단계: 원본 픽셀 -> 화면 Canvas 픽셀 배율
+    const origToScreenX = canvasWidth / origW;
+    const origToScreenY = canvasHeight / origH;
+
+    return {
+      scaleX: copyToOrigX * origToScreenX,
+      scaleY: copyToOrigY * origToScreenY,
+      origToScreenX,
+      origToScreenY,
+    };
+  }
+
+  // PDF: pt 좌표 -> viewport 픽셀 배율
+  const refWidth = pageInfo?.width || canvasWidth;
+  const refHeight = pageInfo?.height || canvasHeight;
+  const scaleX = canvasWidth / refWidth;
+  const scaleY = canvasHeight / refHeight;
+
+  return {
+    scaleX,
+    scaleY,
+    origToScreenX: scaleX,
+    origToScreenY: scaleY,
+  };
+}
+
+function tracePolygon(ctx, polygon, scaleX, scaleY) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return;
+  ctx.beginPath();
+  ctx.moveTo(polygon[0][0] * scaleX, polygon[0][1] * scaleY);
+  for (let i = 1; i < polygon.length; i++) {
+    ctx.lineTo(polygon[i][0] * scaleX, polygon[i][1] * scaleY);
+  }
+  ctx.closePath();
+}
+
+function isPointInPolygon(px, py, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i][0];
+    const yi = polygon[i][1];
+    const xj = polygon[j][0];
+    const yj = polygon[j][1];
+
+    const intersect =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Canvas 위를 클릭했을 때 해당 위치에 겹치는 탐지 항목을 찾습니다.
+ */
+export function hitTestDetection(canvasX, canvasY, canvas, state, pageNumber = 1) {
+  const detections = getPageDetections(state.job, pageNumber);
+  if (detections.length === 0) return null;
+
+  const { scaleX, scaleY } = getCoordScale(state, pageNumber, canvas.width, canvas.height);
+  const pageX = canvasX / scaleX;
+  const pageY = canvasY / scaleY;
+
+  for (let i = detections.length - 1; i >= 0; i--) {
+    const det = detections[i];
+    if (isPointInPolygon(pageX, pageY, det.polygon)) {
+      return det;
+    }
+  }
+  return null;
+}
+
+/**
+ * 사용자 보정 영역(edits: POLYGON, RECT, STROKE)을 파란 테두리(#3b82f6) + 검은 채우기로 그립니다.
+ */
+function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, showOriginal) {
+  const pageEdits = getPageEdits(edits, pageNumber);
+  pageEdits.forEach((edit) => {
+    ctx.save();
+    if (edit.kind === "POLYGON" && Array.isArray(edit.polygon)) {
+      tracePolygon(ctx, edit.polygon, origToScreenX, origToScreenY);
+      if (!showOriginal) {
+        ctx.fillStyle = "#000000";
+        ctx.fill();
+      }
+      ctx.strokeStyle = "#3b82f6";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else if (edit.kind === "RECT" && edit.rect) {
+      const { x, y, w, h } = edit.rect;
+      if (!showOriginal) {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(x * origToScreenX, y * origToScreenY, w * origToScreenX, h * origToScreenY);
+      }
+      ctx.strokeStyle = "#3b82f6";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x * origToScreenX, y * origToScreenY, w * origToScreenX, h * origToScreenY);
+    } else if (edit.kind === "STROKE" && Array.isArray(edit.points) && edit.points.length > 0) {
+      ctx.beginPath();
+      ctx.moveTo(edit.points[0][0] * origToScreenX, edit.points[0][1] * origToScreenY);
+      for (let i = 1; i < edit.points.length; i++) {
+        ctx.lineTo(edit.points[i][0] * origToScreenX, edit.points[i][1] * origToScreenY);
+      }
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = (edit.radius || 8) * 2 * origToScreenX;
+      ctx.strokeStyle = showOriginal ? "rgba(59, 130, 246, 0.45)" : "#000000";
+      ctx.stroke();
+    }
+    ctx.restore();
+  });
+}
+
+/**
+ * 미리보기 Canvas에 원본(ImageBitmap 또는 PDF.js 페이지)과 최종 마스킹 영역을 그립니다.
+ * - 켜진 탐지 결과: 검은색 채우기(#000) + 초록 테두리(#22c55e)
+ * - 꺼진 탐지 결과: 주황 점선 테두리(#f97316) + 유형 라벨 (채우지 않음)
+ * - 사용자 보정 영역: 검은색 채우기(#000) + 파란 테두리(#3b82f6)
+ * - showOriginal이 true면("원본 보기" 누르는 동안) 채우기를 임시로 끕니다.
+ */
+export async function renderPreviewCanvas(canvas, state, options = {}) {
+  const { pageNumber = 1, showOriginal = false, typeLabels = {} } = options;
+  const ctx = canvas.getContext("2d");
+  const maxDisplayWidth = 760;
+
+  // 1. 배경 원본 렌더링 (이미지 vs PDF.js)
+  if (state.originalBitmap) {
+    const bitmap = state.originalBitmap;
+    const ratio = bitmap.width > maxDisplayWidth ? maxDisplayWidth / bitmap.width : 1;
+    canvas.width = Math.round(bitmap.width * ratio);
+    canvas.height = Math.round(bitmap.height * ratio);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  } else if (state.pdfDoc) {
+    const page = await state.pdfDoc.getPage(pageNumber);
+    const unscaledViewport = page.getViewport({ scale: 1 });
+    const scale = unscaledViewport.width > maxDisplayWidth ? maxDisplayWidth / unscaledViewport.width : 1.2;
+    const viewport = page.getViewport({ scale });
+
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+  } else {
+    const pageInfo = state.job?.pages?.[pageNumber - 1] || { width: 595, height: 842 };
+    canvas.width = Math.round(pageInfo.width);
+    canvas.height = Math.round(pageInfo.height);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  // 2. 좌표 변환 배율 계산
+  const { scaleX, scaleY, origToScreenX, origToScreenY } = getCoordScale(
+    state,
+    pageNumber,
+    canvas.width,
+    canvas.height
+  );
+
+  // 3. 자동 탐지 영역 렌더링
+  const detections = getPageDetections(state.job, pageNumber);
+  detections.forEach((det) => {
+    const active = isDetectionActive(det, state);
+    const targetPolygon = getEffectivePolygon(det, state.rrnMode);
+
+    ctx.save();
+    if (active) {
+      tracePolygon(ctx, targetPolygon, scaleX, scaleY);
+      if (!showOriginal) {
+        ctx.fillStyle = "#000000";
+        ctx.fill();
+      }
+      ctx.strokeStyle = "#22c55e";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      if (det.type === "RRN" && state.rrnMode === "BACK_ONLY" && det.parts?.back) {
+        tracePolygon(ctx, det.polygon, scaleX, scaleY);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "rgba(34, 197, 94, 0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    } else {
+      tracePolygon(ctx, det.polygon, scaleX, scaleY);
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = "#f97316";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const labelText = typeLabels[det.type] || det.type;
+      const lx = det.polygon[0][0] * scaleX;
+      const ly = Math.max(16, det.polygon[0][1] * scaleY - 4);
+      ctx.setLineDash([]);
+      ctx.font = "bold 12px sans-serif";
+      const textWidth = ctx.measureText(labelText).width;
+      ctx.fillStyle = "#f97316";
+      ctx.fillRect(lx, ly - 14, textWidth + 8, 16);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(labelText, lx + 4, ly - 2);
+    }
+    ctx.restore();
+  });
+
+  // 4. 사용자 보정 영역(edits) 렌더링 (파란 테두리)
+  renderUserEdits(ctx, state.edits, pageNumber, origToScreenX, origToScreenY, showOriginal);
+}
+
+/**
+ * 로컬 Mock 테스트 세션 생성기 (#43/#44 완료 조건 검증용)
+ * - 원본(1640×1000)이 0.5배 축소된 사본(820×500)으로 서버에 전송된 상황을 시뮬레이션하여
+ *   "축소 사본으로 탐지한 좌표가 원본 표시에서도 정확히 일치하는지"와
+ *   "보정 영역(파란 테두리) 구분 표시"까지 한 번에 검증합니다.
+ */
+export async function createMockTestSession() {
+  const origWidth = 1640;
+  const origHeight = 1000;
+  const copyRatio = 0.5; // 50% 축소 사본으로 분석되었다고 가정
+  const copyWidth = Math.round(origWidth * copyRatio);
+  const copyHeight = Math.round(origHeight * copyRatio);
+
+  const offCanvas = document.createElement("canvas");
+  offCanvas.width = origWidth;
+  offCanvas.height = origHeight;
+  const ctx = offCanvas.getContext("2d");
+
+  // 원본 해상도(1640×1000) 기준 고해상도 문서 그리기
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, origWidth, origHeight);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(40, 40, origWidth - 80, origHeight - 80);
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 46px Malgun Gothic, sans-serif";
+  ctx.fillText("가상 민감정보 마스킹 미리보기 검증 문서 (고해상도 원본 1640×1000)", 96, 136);
+
+  ctx.font = "38px Malgun Gothic, sans-serif";
+
+  // 원본 좌표로 그린 뒤, 서버 응답용으로는 copyRatio(0.5배) 축소 사본 좌표를 반환
+  const drawField = (label, value, x, y) => {
+    ctx.fillStyle = "#334155";
+    ctx.fillText(label, x, y);
+    const valX = x + 290;
+    ctx.fillStyle = "#0f172a";
+    ctx.fillText(value, valX, y);
+    const w = ctx.measureText(value).width;
+    return [
+      [(valX - 8) * copyRatio, (y - 42) * copyRatio],
+      [(valX + w + 8) * copyRatio, (y - 42) * copyRatio],
+      [(valX + w + 8) * copyRatio, (y + 12) * copyRatio],
+      [(valX - 8) * copyRatio, (y + 12) * copyRatio],
+    ];
+  };
+
+  // 1. 주민등록번호 (실제 번호 대신 플레이스홀더 사용)
+  ctx.fillStyle = "#334155";
+  ctx.fillText("주민등록번호:", 96, 265);
+  const rrnFrontText = "[앞자리 6자리]-";
+  const rrnBackText = "[뒷자리 7자리]";
+  const rrnStartX = 386;
+  ctx.fillStyle = "#0f172a";
+  ctx.fillText(rrnFrontText, rrnStartX, 265);
+  const frontW = ctx.measureText(rrnFrontText).width;
+  const backStartX = rrnStartX + frontW;
+  ctx.fillText(rrnBackText, backStartX, 265);
+  const backW = ctx.measureText(rrnBackText).width;
+
+  const rrnFullPoly = [
+    [(rrnStartX - 8) * copyRatio, (265 - 42) * copyRatio],
+    [(backStartX + backW + 8) * copyRatio, (265 - 42) * copyRatio],
+    [(backStartX + backW + 8) * copyRatio, (265 + 12) * copyRatio],
+    [(rrnStartX - 8) * copyRatio, (265 + 12) * copyRatio],
+  ];
+  const rrnBackPoly = [
+    [(backStartX - 4) * copyRatio, (265 - 42) * copyRatio],
+    [(backStartX + backW + 8) * copyRatio, (265 - 42) * copyRatio],
+    [(backStartX + backW + 8) * copyRatio, (265 + 12) * copyRatio],
+    [(backStartX - 4) * copyRatio, (265 + 12) * copyRatio],
+  ];
+
+  // 2. 나머지 개인정보 필드
+  const namePoly = drawField("성명:", "홍테스트", 96, 385);
+  const phonePoly1 = drawField("휴대전화:", "010-0000-1234", 96, 505);
+  const phonePoly2 = drawField("비상연락처:", "02-0000-5678", 96, 625);
+  const emailPoly = drawField("이메일:", "sample.user@example.com", 96, 745);
+  const birthPoly = drawField("생년월일:", "1999-05-15", 96, 865);
+
+  // 3. 우측 가짜 얼굴 영역
+  const faceX = 1180;
+  const faceY = 230;
+  const faceW = 320;
+  const faceH = 400;
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fillRect(faceX, faceY, faceW, faceH);
+  ctx.strokeStyle = "#94a3b8";
+  ctx.strokeRect(faceX, faceY, faceW, faceH);
+  ctx.fillStyle = "#f1c27d";
+  ctx.beginPath();
+  ctx.arc(faceX + 160, faceY + 150, 72, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#475569";
+  ctx.font = "28px sans-serif";
+  ctx.fillText("가짜 얼굴 영역", faceX + 70, faceY + 340);
+
+  const facePoly = [
+    [faceX * copyRatio, faceY * copyRatio],
+    [(faceX + faceW) * copyRatio, faceY * copyRatio],
+    [(faceX + faceW) * copyRatio, (faceY + faceH) * copyRatio],
+    [faceX * copyRatio, (faceY + faceH) * copyRatio],
+  ];
+
+  // 4. 사용자 수동 보정 영역(파란 테두리) 구분 표시 예시용 텍스트
+  ctx.fillStyle = "#475569";
+  ctx.font = "28px Malgun Gothic, sans-serif";
+  ctx.fillText("추가 비고(수동 보정 영역 예시): 사내 보안 등급 1급", 96, 935);
+
+  const bitmap = await createImageBitmap(offCanvas);
+  offCanvas.width = 0;
+  offCanvas.height = 0;
+
+  // 서버는 축소 사본(820×500) 기준 좌표를 반환
+  const mockJob = {
+    job_id: "mock-0000-4400-0000-000000000044",
+    status: "COMPLETED",
+    file_type: "IMAGE",
+    pipeline_mode: "IMAGE",
+    page_count: 1,
+    pages: [{ page: 1, mode: "IMAGE", width: copyWidth, height: copyHeight }],
+    summary: {
+      detected_count: 7,
+      by_type: { RRN: 1, NAME: 1, PHONE: 2, EMAIL: 1, BIRTH_DATE: 1, FACE: 1 },
+    },
+    detections: [
+      { id: "d1", page: 1, type: "RRN", source: "REGEX", score: 1.0, polygon: rrnFullPoly, parts: { back: rrnBackPoly } },
+      { id: "d2", page: 1, type: "NAME", source: "ANCHOR", score: 0.96, polygon: namePoly },
+      { id: "d3", page: 1, type: "PHONE", source: "REGEX", score: 1.0, polygon: phonePoly1 },
+      { id: "d4", page: 1, type: "PHONE", source: "REGEX", score: 1.0, polygon: phonePoly2 },
+      { id: "d5", page: 1, type: "EMAIL", source: "REGEX", score: 1.0, polygon: emailPoly },
+      { id: "d6", page: 1, type: "BIRTH_DATE", source: "ANCHOR", score: 0.92, polygon: birthPoly },
+      { id: "d7", page: 1, type: "FACE", source: "FACE", score: 0.98, polygon: facePoly },
+    ],
+    text_boxes: [],
+    expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  };
+
+  // 원본 픽셀 기준 사용자 보정 영역(파란 테두리) 1건 포함
+  const sampleEdits = [
+    {
+      id: "e1",
+      page: 1,
+      kind: "RECT",
+      rect: { x: 525, y: 904, w: 265, h: 42 },
+    },
+  ];
+
+  return {
+    bitmap,
+    analysis: {
+      originalWidth: origWidth,
+      originalHeight: origHeight,
+      analysisWidth: copyWidth,
+      analysisHeight: copyHeight,
+      scaleX: origWidth / copyWidth,
+      scaleY: origHeight / copyHeight,
+      copySize: 180000,
+    },
+    mockJob,
+    sampleEdits,
+  };
+}

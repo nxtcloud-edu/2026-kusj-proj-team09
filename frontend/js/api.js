@@ -76,10 +76,12 @@ async function apiRequest(path, options = {}) {
 
 /**
  * GET /api/v1/mask-types
- * 서버에서 마스킹 유형 목록을 받아옵니다. 백엔드 연결 전에도 화면이 동작하도록 기본값을 제공합니다.
+ * 서버에서 전체 마스킹 유형 목록(RRN 포함)과 기본 선택 여부를 받아옵니다.
+ * 백엔드 서버가 아직 연결되지 않은 로컬 환경에서는 명세 기준 기본 목록으로 대체합니다.
  */
 export async function fetchMaskTypes() {
-  const defaultTypes = [
+  const fallbackTypes = [
+    { code: "RRN", label: "주민등록번호", default_selected: true },
     { code: "PHONE", label: "전화번호", default_selected: true },
     { code: "EMAIL", label: "이메일", default_selected: true },
     { code: "CARD", label: "카드번호", default_selected: true },
@@ -94,19 +96,18 @@ export async function fetchMaskTypes() {
   try {
     const data = await apiRequest("/mask-types", { method: "GET" });
     if (data && Array.isArray(data.mask_types) && data.mask_types.length > 0) {
-      // RRN은 상단 전용 박스에서 별도 렌더링하므로 제외하고 반환
-      return data.mask_types.filter((item) => item.code !== "RRN");
+      return data.mask_types;
     }
   } catch {
-    // 백엔드 API 서버가 아직 실행 전이더라도 프론트엔드 단독 테스트가 가능하도록 기본 목록 사용
+    // 백엔드 미실행 상태에서도 화면 개발·테스트가 가능하도록 기본 목록 반환
   }
-  return defaultTypes;
+  return fallbackTypes;
 }
 
 /**
  * POST /api/v1/jobs
  * 분석용 사본(Blob)을 업로드해 개인정보 탐지 좌표를 받아옵니다.
- * - 개인정보 보호 규칙(02-privacy-compliance.md 3.4): multipart 파일명을 반드시 "upload"로 고정합니다.
+ * - 개인정보 보호 규칙: multipart 파일명은 반드시 "upload"로 고정합니다.
  */
 export async function postDetectionJob(uploadBlob) {
   const formData = new FormData();

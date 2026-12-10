@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>자동 민감정보 마스킹 서비스</title>
   <link rel="stylesheet" href="./styles.css" />
+  <!-- PDF.js 라이브러리 (브라우저에서 원본 PDF를 페이지별로 직접 렌더링) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body>
   <!-- 상단 네비게이션 바 -->
@@ -120,6 +122,14 @@
           <button type="button" id="btn-new-file" class="btn btn--secondary btn--sm">← 새 파일</button>
           <span id="result-meta-badge" class="badge badge--ok">탐지 완료</span>
         </div>
+
+        <!-- PDF 멀티 페이지 이동 컨트롤 (PDF 문서일 때만 활성화) -->
+        <div id="pdf-page-controls" class="page-controls hidden">
+          <button type="button" id="btn-prev-page" class="btn btn--ghost btn--sm">< 이전</button>
+          <span id="page-indicator" class="page-indicator">1 / 1 페이지</span>
+          <button type="button" id="btn-next-page" class="btn btn--ghost btn--sm">다음 ></button>
+        </div>
+
         <div class="editor-toolbar__right">
           <button type="button" id="btn-hold-original" class="btn btn--ghost btn--sm">
             원본 보기 (누르고 있기)
