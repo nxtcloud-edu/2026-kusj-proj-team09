@@ -13,12 +13,19 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
-import pymupdf
+import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 from code_detector import detect_codes
 from face_detector import detect_faces
 from image_detector import detect_image
 from masking import PDF_MARGIN, compute_regions, document_from_lines, word_boxes
-from pdf_coords import extract_page_lines, is_electronic_page, page_size, pipeline_mode
+from pdf_coords import (
+    extract_page_lines,
+    has_images,
+    is_electronic_page,
+    page_size,
+    pipeline_mode,
+)
 from pii_detector import detect_text
 
 MAX_PAGES = 10
@@ -34,18 +41,25 @@ class PdfError(Exception):
         self.code = code
 
 
-def open_pdf(data: bytes) -> pymupdf.Document:
-    """PDF를 열고 암호·쪽수를 검사한다. 오류 코드: `CORRUPTED_FILE`, `ENCRYPTED_PDF`, `TOO_MANY_PAGES`."""
+def open_pdf(data: bytes) -> pdfium.PdfDocument:
+    """PDF를 열고 암호·쪽수를 검사한다. 오류 코드: `CORRUPTED_FILE`, `ENCRYPTED_PDF`, `TOO_MANY_PAGES`.
+
+    사용자 암호가 걸린 PDF는 pdfium이 `FPDF_ERR_PASSWORD`로 열기를 거부한다.
+    소유자 암호만 있는(빈 사용자 암호) PDF는 누구나 열 수 있으므로 정상 처리한다.
+    """
     try:
-        doc = pymupdf.open(stream=data, filetype="pdf")
+        doc = pdfium.PdfDocument(data)
+    except pdfium.PdfiumError as exc:
+        if getattr(exc, "err_code", None) == pdfium_c.FPDF_ERR_PASSWORD:
+            raise PdfError("ENCRYPTED_PDF") from exc
+        raise PdfError("CORRUPTED_FILE") from exc
     except Exception as exc:
         raise PdfError("CORRUPTED_FILE") from exc
     try:
-        if doc.needs_pass:
-            raise PdfError("ENCRYPTED_PDF")
-        if doc.page_count > MAX_PAGES:
+        count = len(doc)
+        if count > MAX_PAGES:
             raise PdfError("TOO_MANY_PAGES")
-        if doc.page_count == 0:
+        if count == 0:
             raise PdfError("CORRUPTED_FILE")
     except PdfError:
         doc.close()
@@ -53,11 +67,18 @@ def open_pdf(data: bytes) -> pymupdf.Document:
     return doc
 
 
-def render_page(page: pymupdf.Page, dpi: int = RASTER_DPI) -> np.ndarray:
-    """페이지를 회전이 반영된 BGR 이미지로 래스터한다."""
-    pix = page.get_pixmap(dpi=dpi, alpha=False)
-    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-    return cv2.cvtColor(img, cv2.COLOR_RGB2BGR if pix.n == 3 else cv2.COLOR_GRAY2BGR)
+def render_page(page: pdfium.PdfPage, dpi: int = RASTER_DPI) -> np.ndarray:
+    """페이지를 회전·CropBox가 반영된 BGR 이미지로 래스터한다(PDF.js 화면과 같은 방향)."""
+    bitmap = page.render(scale=dpi / 72, may_draw_forms=True)
+    try:
+        img = bitmap.to_numpy()  # pdfium 기본 형식은 BGR(x)
+        if img.ndim == 2:
+            return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+        if img.shape[2] == 4:
+            return cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+        return np.ascontiguousarray(img)
+    finally:
+        bitmap.close()
 
 
 def _scale_polygon(polygon: list[list[float]], sx: float, sy: float) -> list[list[float]]:
@@ -73,14 +94,14 @@ def _to_pt(items: list[dict], sx: float, sy: float) -> list[dict]:
     return items
 
 
-def _electronic_page(page: pymupdf.Page, width: float, height: float) -> tuple[list[dict], list, object]:
+def _electronic_page(page: pdfium.PdfPage, width: float, height: float) -> tuple[list[dict], list, object]:
     lines, clamp = extract_page_lines(page)
     text, boxes = document_from_lines(lines)
     spans = detect_text(text, boxes)
     detections = compute_regions(lines, spans, PDF_MARGIN, (width, height))
     text_boxes = word_boxes(lines, (width, height))
     del lines, text, boxes, spans
-    if page.get_image_info():  # 사진·QR 등 이미지가 있는 전자 페이지는 얼굴과 코드만 추가로 찾는다
+    if has_images(page):  # 사진·QR 등 이미지가 있는 전자 페이지는 얼굴과 코드만 추가로 찾는다
         raster = render_page(page)
         try:
             sx, sy = width / raster.shape[1], height / raster.shape[0]
@@ -94,7 +115,7 @@ def _electronic_page(page: pymupdf.Page, width: float, height: float) -> tuple[l
     return detections, text_boxes, clamp
 
 
-def _scanned_page(page: pymupdf.Page, width: float, height: float) -> tuple[list[dict], list]:
+def _scanned_page(page: pdfium.PdfPage, width: float, height: float) -> tuple[list[dict], list]:
     raster = render_page(page)
     try:
         # 래스터 크기 반올림 오차를 줄이려고 실제 비율을 쓴다. 200 DPI에서는 ≈ 72/200이다.
@@ -115,17 +136,21 @@ def detect_pdf(data: bytes) -> dict:
     try:
         pages, detections, text_boxes = [], [], []
         clamped_chars, max_overflow, clamped_pages = 0, 0.0, []
-        for number, page in enumerate(doc, start=1):
-            width, height = page_size(page)
-            electronic = is_electronic_page(page)
-            if electronic:
-                dets, boxes, clamp = _electronic_page(page, width, height)
-                if clamp.chars:
-                    clamped_chars += clamp.chars
-                    max_overflow = max(max_overflow, clamp.max_overflow_pt)
-                    clamped_pages.append(number)
-            else:
-                dets, boxes = _scanned_page(page, width, height)
+        for number in range(1, len(doc) + 1):
+            page = doc[number - 1]
+            try:
+                width, height = page_size(page)
+                electronic = is_electronic_page(page)
+                if electronic:
+                    dets, boxes, clamp = _electronic_page(page, width, height)
+                    if clamp.chars:
+                        clamped_chars += clamp.chars
+                        max_overflow = max(max_overflow, clamp.max_overflow_pt)
+                        clamped_pages.append(number)
+                else:
+                    dets, boxes = _scanned_page(page, width, height)
+            finally:
+                page.close()
             pages.append(
                 {
                     "page": number,

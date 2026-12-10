@@ -1,6 +1,10 @@
-"""PyMuPDF 글자 좌표 변환, 전자/스캔 분기, PDF.js 좌표 비교 테스트 (가상 문구만 사용)."""
+"""pdf_coords(pypdfium2) 글자 좌표 변환, 전자/스캔 분기, PDF.js 좌표 비교 테스트 (가상 문구만 사용)."""
 
-import pymupdf
+import contextlib
+import ctypes
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 import pytest
 from make_test_pdfs import build_cases
 from pdf_coords import (
@@ -15,15 +19,24 @@ from pdfjs_compare import compare, pdfjs_ready
 CASES = build_cases()
 
 
+@contextlib.contextmanager
+def _doc(data: bytes):
+    doc = pdfium.PdfDocument(data)
+    try:
+        yield doc
+    finally:
+        doc.close()
+
+
 def _first_origin(name: str) -> tuple[float, float]:
-    with pymupdf.open(stream=CASES[name], filetype="pdf") as doc:
+    with _doc(CASES[name]) as doc:
         return extract_page_chars(doc[0])[0].origin
 
 
 def test_회전_페이지_크기는_화면_기준():
-    with pymupdf.open(stream=CASES["rotate_90"], filetype="pdf") as doc:
+    with _doc(CASES["rotate_90"]) as doc:
         assert page_size(doc[0]) == (842.0, 595.0)
-    with pymupdf.open(stream=CASES["rotate_180"], filetype="pdf") as doc:
+    with _doc(CASES["rotate_180"]) as doc:
         assert page_size(doc[0]) == (595.0, 842.0)
 
 
@@ -45,7 +58,7 @@ def test_첫_글자_원점이_회전을_반영해_변환된다(name, expected):
 def test_글자_다각형은_시계_방향_사각형이고_페이지_안에_있다():
     # CropBox 경계에 걸친 글자는 페이지 밖으로 조금 나갈 수 있어 크롭 없는 케이스만 범위를 확인한다.
     for name in ("rotate_0", "rotate_90", "origin_offset_rot0", "origin_offset_rot270"):
-        with pymupdf.open(stream=CASES[name], filetype="pdf") as doc:
+        with _doc(CASES[name]) as doc:
             width, height = page_size(doc[0])
             for ch in extract_page_chars(doc[0]):
                 (x0, y0), (x1, _y1), (x2, y2), (x3, y3) = ch.polygon
@@ -54,7 +67,7 @@ def test_글자_다각형은_시계_방향_사각형이고_페이지_안에_있�
 
 
 def test_하이브리드_페이지_분기와_20자_경계():
-    with pymupdf.open(stream=CASES["hybrid"], filetype="pdf") as doc:
+    with _doc(CASES["hybrid"]) as doc:
         modes = classify_pages(doc)
         assert modes == ["ELECTRONIC", "SCANNED", "SCANNED", "ELECTRONIC"]  # 19자 스캔, 20자 전자
         assert not is_electronic_page(doc[1])
@@ -65,7 +78,7 @@ def test_하이브리드_페이지_분기와_20자_경계():
 
 @pytest.mark.skipif(not pdfjs_ready(), reason="node 또는 pdfjs-dist 없음: tests/pdfjs_check에서 npm install")
 @pytest.mark.parametrize("name", list(CASES))
-def test_PyMuPDF와_PDFjs_좌표_오차_1pt_이내(name, tmp_path):
+def test_pdf_coords와_PDFjs_좌표_오차_1pt_이내(name, tmp_path):
     results = compare(CASES[name], tmp_path / f"{name}.pdf")
     for r in results:
         print(
@@ -86,7 +99,14 @@ def test_회전_변환을_빼면_오차가_커진다(tmp_path):
     path = tmp_path / "rot.pdf"
     path.write_bytes(CASES["rotate_90"])
     js_start = dump_pdfjs(path)[0]["items"][0]["start"]
-    with pymupdf.open(stream=CASES["rotate_90"], filetype="pdf") as doc:
-        raw_origin = doc[0].get_text("rawdict")["blocks"][0]["lines"][0]["spans"][0]["chars"][0]["origin"]
+    with _doc(CASES["rotate_90"]) as doc:
+        page = doc[0]
+        textpage = page.get_textpage()
+        x, y = ctypes.c_double(), ctypes.c_double()
+        pdfium_c.FPDFText_GetCharOrigin(textpage.raw, 0, x, y)
+        height = page.get_mediabox()[3]
+        textpage.close()
+        page.close()
+    raw_origin = (x.value, height - y.value)  # 회전 없이 좌상단 원점으로만 바꾼 좌표
     err_without = ((raw_origin[0] - js_start[0]) ** 2 + (raw_origin[1] - js_start[1]) ** 2) ** 0.5
     assert err_without > 10

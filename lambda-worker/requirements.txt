@@ -2,7 +2,8 @@
 onnxruntime==1.27.0; python_version >= "3.11"
 onnxruntime; python_version < "3.11"
 tokenizers
-opencv-python-headless
+# opencv 4.10.0.84: 5.x is ~10MiB larger unzipped (Lambda 250MB limit, see README)
+opencv-python-headless==4.10.0.84
 numpy
 rapidocr
-pymupdf
+pypdfium2
