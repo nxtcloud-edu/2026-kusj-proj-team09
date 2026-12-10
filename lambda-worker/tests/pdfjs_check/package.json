@@ -1,0 +1,1 @@
+{"name":"pdfjs-check","private":true,"type":"module","description":"PyMuPDF ??? PDF.js viewport ?? ??? ??(??? ??)","dependencies":{"pdfjs-dist":"^4.10.38"}}
