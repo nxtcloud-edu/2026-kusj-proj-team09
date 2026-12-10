@@ -1,6 +1,6 @@
-"""개인정보 텍스트 탐지. 이 파일에는 1단계(정규식과 형식 검증)만 구현되어 있다.
+"""개인정보 텍스트 탐지. 1단계(정규식과 형식 검증)와 2단계(앵커 키워드 공간 탐색)가 구현되어 있다.
 
-2단계(앵커 키워드 공간 탐색)와 3단계(NER)는 같은 `Span`을 반환해 문자 구간 기준으로 병합한다.
+3단계(NER)는 같은 `Span`을 반환해 `merge_spans`로 문자 구간 기준으로 병합한다.
 구간은 `[start, end)` 문자 인덱스이고, 입력 문자열은 호출자의 지역 변수로만 다루며 로그를 남기지 않는다.
 """
 
@@ -9,7 +9,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+import numpy as np
+
 SOURCE_REGEX = "REGEX"
+SOURCE_ANCHOR = "ANCHOR"
+SOURCE_NER = "NER"
 
 
 @dataclass(frozen=True)
@@ -170,3 +174,187 @@ def detect_regex(text: str) -> list[Span]:
     )
     spans += _detect_account(text, spans)
     return sorted(spans, key=lambda s: (s.start, s.end, s.type))
+# =====================================================================================
+# 2단계: 앵커 키워드 공간 탐색
+# =====================================================================================
+#
+# OCR 단어(줄) 박스를 `\n`으로 이어 붙인 문서 텍스트에서 `[start, end)`를 구한다.
+# 라벨 박스 하나가 앵커 키워드로 시작하면
+#   1) 같은 박스에서 콜론(또는 공백) 뒤에 값이 있으면 그 구간을 쓰고,
+#   2) 값이 없으면 라벨 박스와 Y 중심 차이가 `0.6 × 라벨 높이` 이내인 오른쪽 박스 중
+#      가장 가까운 박스 전체를 값으로 쓴다.
+
+Polygon = list[list[float]]  # [[x, y] x 4], 좌상단부터 시계 방향
+
+Y_CENTER_RATIO = 0.6  # 라벨 높이 대비 Y 중심 허용 차이
+
+# 유형별 앵커 키워드. 공백은 `\s*`로 느슨하게 맞춘다(OCR이 띄어쓰기를 바꾸는 경우 대비).
+_ANCHORS: dict[str, tuple[str, ...]] = {
+    "NAME": (
+        "성명", "이름", "받는분", "받는사람", "받으시는분", "수령인", "수취인", "수신인",
+        "예금주", "고객명", "성함",
+    ),
+    "ADDRESS": ("주소", "배송지", "배송주소", "도착지", "받는주소", "거주지", "자택주소"),
+    "ACCOUNT": ("계좌번호", "계좌", "입금계좌", "환불계좌"),
+    "PHONE": (
+        "연락처", "전화번호", "휴대폰번호", "휴대전화", "휴대폰", "핸드폰번호", "핸드폰",
+        "전화", "연락처", "tel", "hp",
+    ),
+}
+_ANCHOR_CONF = 0.8
+
+
+def _keyword_pattern(word: str) -> str:
+    return r"\s*".join(re.escape(ch) for ch in word)
+
+
+_ANCHOR_LOOKUP: list[tuple[str, str]] = sorted(
+    {(w, t) for t, words in _ANCHORS.items() for w in words},
+    key=lambda wt: -len(wt[0]),  # 긴 키워드 우선("받는분"이 "받는"보다 먼저)
+)
+_ANCHOR_RE = re.compile(
+    r"^\s*(?P<kw>"
+    + "|".join(f"(?P<k{i}>{_keyword_pattern(w)})" for i, (w, _) in enumerate(_ANCHOR_LOOKUP))
+    + r")(?P<sep>\s*[:：]\s*|\s+|$)(?P<value>.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+@dataclass(frozen=True)
+class TextBox:
+    """OCR 단어(줄) 박스 하나. `offset`은 문서 텍스트에서 이 박스 텍스트의 시작 인덱스."""
+
+    text: str
+    polygon: Polygon
+    offset: int
+
+
+def build_document(items: list[tuple[str, Polygon]]) -> tuple[str, list[TextBox]]:
+    """`(텍스트, 다각형)` 목록을 `\n`으로 이어 문서 텍스트와 오프셋이 붙은 박스 목록으로 만든다."""
+    boxes: list[TextBox] = []
+    pos = 0
+    for text, polygon in items:
+        boxes.append(TextBox(text, polygon, pos))
+        pos += len(text) + 1
+    return "\n".join(t for t, _ in items), boxes
+
+
+def _geometry(polygon: Polygon) -> tuple[float, float, float, float, float]:
+    """(중심 x, 중심 y, 높이, 왼쪽 x, 오른쪽 x). 높이는 좌측 변 길이라 기울어져도 맞는다."""
+    pts = np.asarray(polygon, dtype=float)
+    cx, cy = pts.mean(axis=0)
+    height = float(np.linalg.norm(pts[3] - pts[0]))
+    return float(cx), float(cy), height, float(pts[:, 0].min()), float(pts[:, 0].max())
+
+
+def _is_anchor_only(text: str) -> bool:
+    m = _ANCHOR_RE.match(text)
+    return bool(m) and not m.group("value").strip()
+
+
+def _value_ok(type_: str, value: str) -> bool:
+    """값이 해당 유형답게 생겼는지. 라벨 뒤에 엉뚱한 문구가 와도 걸러낸다."""
+    digits = sum(ch.isdigit() for ch in value)
+    if type_ == "NAME":
+        return 2 <= len(value) <= 20 and digits == 0
+    if type_ == "ADDRESS":
+        return len(value) >= 4
+    if type_ == "ACCOUNT":
+        return 8 <= digits <= 20
+    if type_ == "PHONE":
+        return 7 <= digits <= 15
+    return False
+
+
+def _stripped_span(text: str, base: int, start: int, end: int) -> tuple[int, int] | None:
+    """`text[start:end]`의 앞뒤 공백을 뺀 문서 기준 구간. 비어 있으면 None."""
+    chunk = text[start:end]
+    stripped = chunk.strip()
+    if not stripped:
+        return None
+    lead = len(chunk) - len(chunk.lstrip())
+    return base + start + lead, base + start + lead + len(stripped)
+
+
+def _nearest_right(anchor: TextBox, boxes: list[TextBox]) -> TextBox | None:
+    ax, ay, ah, _, a_right = _geometry(anchor.polygon)
+    best: tuple[float, TextBox] | None = None
+    for box in boxes:
+        if box is anchor or not box.text.strip() or _is_anchor_only(box.text):
+            continue
+        bx, by, _, b_left, _ = _geometry(box.polygon)
+        if bx <= ax or abs(by - ay) > Y_CENTER_RATIO * ah:
+            continue
+        gap = b_left - a_right
+        if gap < -0.5 * ah:  # 라벨과 많이 겹치는 박스는 같은 줄의 오른쪽 값이 아니다
+            continue
+        if best is None or gap < best[0]:
+            best = (gap, box)
+    return best[1] if best else None
+
+
+def detect_anchor(boxes: list[TextBox]) -> list[Span]:
+    """2단계: 앵커 키워드 옆의 값을 `NAME`, `ADDRESS`, `ACCOUNT`, `PHONE` 구간으로 반환한다.
+
+    구간은 `build_document`가 만든 문서 텍스트 기준이다. 시작 위치 순으로 정렬한다.
+    """
+    spans: list[Span] = []
+    for box in boxes:
+        m = _ANCHOR_RE.match(box.text)
+        if not m:
+            continue
+        kw_index = next(i for i in range(len(_ANCHOR_LOOKUP)) if m.group(f"k{i}") is not None)
+        type_ = _ANCHOR_LOOKUP[kw_index][1]
+
+        found = None
+        if m.group("value").strip():
+            found = _stripped_span(box.text, box.offset, m.start("value"), m.end("value"))
+            value = box.text[m.start("value") : m.end("value")].strip()
+        else:
+            target = _nearest_right(box, boxes)
+            if target is not None:
+                found = _stripped_span(target.text, target.offset, 0, len(target.text))
+                value = target.text.strip()
+        if found and _value_ok(type_, value):
+            spans.append(Span(found[0], found[1], type_, SOURCE_ANCHOR, _ANCHOR_CONF))
+    return sorted(spans, key=lambda s: (s.start, s.end, s.type))
+
+
+# =====================================================================================
+# 단계 병합
+# =====================================================================================
+
+_SOURCE_PRIORITY = {SOURCE_REGEX: 2, SOURCE_ANCHOR: 1, SOURCE_NER: 0}
+
+
+def merge_spans(*groups: list[Span]) -> list[Span]:
+    """1~3단계 결과를 문자 구간 기준으로 합친다.
+
+    - 겹치는 구간이 같은 유형이면 합집합 구간 하나로 합친다. 신뢰도와 출처, `parts`는
+      가장 신뢰도가 높은 구간(동률이면 REGEX > ANCHOR > NER)의 것을 쓴다.
+    - 겹치는 구간의 유형이 다르면 신뢰도가 높은 쪽만 남긴다(동률이면 같은 우선순위).
+      예: 앵커가 `ACCOUNT`로 분류한 번호가 신뢰도 낮은 정규식 `ACCOUNT`와 겹치면 하나로 합쳐진다.
+    """
+    def rank(s: Span) -> tuple[float, int]:
+        return (s.confidence, _SOURCE_PRIORITY.get(s.source, -1))
+
+    spans = sorted((s for g in groups for s in g), key=lambda s: (-rank(s)[0], -rank(s)[1], s.start))
+    kept: list[Span] = []
+    for span in spans:  # 신뢰도 높은 순으로 넣고, 낮은 쪽이 겹치면 흡수하거나 버린다
+        clash = [k for k in kept if _overlaps(span, k)]
+        if not clash:
+            kept.append(span)
+            continue
+        same = [k for k in clash if k.type == span.type]
+        if same and len(same) == len(clash):
+            top = same[0]
+            merged = Span(
+                min(span.start, *(k.start for k in same)),
+                max(span.end, *(k.end for k in same)),
+                top.type,
+                top.source,
+                top.confidence,
+                top.parts,
+            )
+            kept = [k for k in kept if k not in same] + [merged]
+    return sorted(kept, key=lambda s: (s.start, s.end, s.type))
