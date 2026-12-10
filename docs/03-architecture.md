@@ -98,7 +98,7 @@ sequenceDiagram
 | 리소스 | 배치 | 보안 그룹·정책 |
 | :--- | :--- | :--- |
 | Amplify | AWS 관리형 | 기본 도메인(`*.amplifyapp.com`)의 HTTPS를 그대로 사용 |
-| API Gateway | AWS 관리형 | HTTP API 기본 도메인(`*.execute-api.us-east-1.amazonaws.com`). `ANY /{proxy+}` → EC2 퍼블릭 DNS 80번 포트. 통합 타임아웃 30초 |
+| API Gateway | AWS 관리형 | HTTP API 기본 도메인(`*.execute-api.us-east-1.amazonaws.com`). `GET`, `POST`, `DELETE /{proxy+}` → EC2 퍼블릭 DNS 80번 포트(`HTTP_PROXY`). 통합 타임아웃 30초. `ANY` 라우트는 `OPTIONS` 프리플라이트까지 백엔드로 보내 502가 되므로 쓰지 않고, CORS 프리플라이트는 API Gateway가 직접 응답하게 함 |
 | EC2 | 기본 VPC의 Public Subnet. `t3.small`(허용 AMI `ami-011b8ec6f167df73e`, 키 `kusj-dl-18-key`, 프로필 `SafeInstanceProfile-kusj-dl-18`)을 새로 생성 | 인바운드 80(API Gateway 프록시), 관리자 IP 한정 22. 443은 열지 않음(TLS는 API Gateway가 종단) |
 | RDS | 공유 인스턴스 `nxt-kusj-dl-3tier` (MySQL 8.4, 퍼블릭 액세스) | 우리가 만들지 않고 운영자가 안내한 공유 인스턴스에 전용 DB `kusj_dl_18`과 전용 사용자만 만듦. 3306은 인터넷에 열려 있고 TLS를 요구함. 인스턴스 설정과 다른 팀 DB는 건드리지 않음 |
 | Lambda | AWS 관리형 VPC (기본) | VPC에 넣지 않아 NAT Gateway 비용과 Cold Start를 줄임. RDS와 S3에 접근하지 않음 |
@@ -110,8 +110,9 @@ sequenceDiagram
 
 | 항목 | 내용 | 대응 |
 | :--- | :--- | :--- |
-| 통합 타임아웃 | HTTP API 통합 타임아웃은 최대 30초라 Lambda 타임아웃(60초)보다 짧음. 오래 걸리는 PDF는 API Gateway가 504를 반환할 수 있음 | 페이지 수 상한은 3주차 벤치마크 후 결정 ([09](./09-testing-and-demo.md#3-측정-항목)). 백엔드 `WORKER_TIMEOUT`(504)과 API Gateway의 504를 구분해 기록 |
-| EC2 IP 변동 | Elastic IP 할당이 막혀 있어 EC2를 재시작하면 공개 IP·DNS가 바뀜 | 통합 URI를 갱신하는 스크립트(`infra/scripts/`)로 복구 |
+| 통합 타임아웃 | HTTP API 통합 타임아웃은 최대 30초라 Lambda 타임아웃(60초)보다 짧음. 오래 걸리는 PDF는 API Gateway가 약 30초에 `503 {"message":"Service Unavailable"}`를 반환할 수 있음(실측, 504 아님) | 페이지 수 상한은 3주차 벤치마크 후 결정 ([09](./09-testing-and-demo.md#3-측정-항목)). 백엔드가 직접 내는 `WORKER_TIMEOUT`(504)과 API Gateway의 503을 구분해 기록 |
+| EC2 IP 변동 | Elastic IP 할당이 막혀 있어 EC2를 중지했다가 시작하면 공개 IP·DNS가 바뀜(`reboot`는 유지됨, 실측). 중지하지 않고 운영 | 통합 URI를 갱신하는 스크립트(`infra/scripts/update-api-integration.ps1`)를 한 번 실행해 복구(실측으로 확인) |
+| EC2 AMI 특성 | 허용 AMI `ami-011b8ec6f167df73e`(Amazon Linux 2023)는 4GB 스왑 파일이 켜져 있고, 루트 볼륨이 30GB(스냅샷 크기라 20GB 이하로 만들 수 없음)이며, 유휴 30분 뒤 인스턴스를 중지하는 `auto-shutdown.timer`가 있음 | `infra/scripts/configure-ec2.ps1`이 스왑을 끄고(`swapoff`, `/etc/fstab`, `/swapfile` 삭제) 타이머를 비활성화함. 둘 다 중지/시작 뒤에도 유지됨. 타이머를 되돌리려면 `sudo systemctl enable --now auto-shutdown.timer` ([infra/docs/11-ec2.md](../infra/docs/11-ec2.md)) |
 | DB 노출 | 공유 RDS의 3306이 인터넷에 열려 있어 DB 사용자 비밀번호가 유일한 방어선이고, 다른 팀도 같은 인스턴스를 써서 접근할 수 있음 | 전용 사용자에게 `kusj_dl_18` 권한만 주고 TLS 요구. 비밀번호는 EC2 `.env`로만 전달. 민감 데이터는 저장하지 않음(원본, OCR 텍스트 없음) |
 | EC2 직접 접근 | EC2 공개 주소로 API Gateway를 거치지 않고 접근할 수 있음 | MVP에서는 허용. 접근 통제는 FastAPI의 검증에 의존 |
 | 계정 정책 지연 | 리소스 생성 후 약 1분간 수정·삭제·호출이 거부됨 | 배포 스크립트에 대기와 재시도를 넣음 |

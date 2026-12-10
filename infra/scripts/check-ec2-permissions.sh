@@ -7,7 +7,7 @@ set -uo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
 FUNCTION="${LAMBDA_FUNCTION_NAME:-kusj-dl-18-detect-worker}"
-BUCKET="${RESULT_BUCKET:-kusj-dl-18-results}"
+BUCKET="${S3_BUCKET:-kusj-dl-18-results}"
 KEY="results/_probe/$(cat /proc/sys/kernel/random/uuid).txt"
 WORK="$(mktemp -d)"
 export AWS_DEFAULT_REGION="$REGION"

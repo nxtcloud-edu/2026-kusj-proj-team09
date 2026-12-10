@@ -12,7 +12,7 @@ Secrets Manager와 SSM Parameter Store를 쓸 수 없어서 환경 변수 파일
 | `infra/ec2/kusj-backend.service` | systemd 단위. `EnvironmentFile=/etc/kusj/backend.env`, 사용자 `kusj`, `uvicorn main:app --host 127.0.0.1 --port 8000 --no-access-log` |
 | `infra/scripts/push-backend-env.ps1` | 로컬 `%USERPROFILE%\.kusj\backend.env`를 EC2 `/etc/kusj/backend.env`로 올린다. 값은 출력하지 않는다 |
 
-`S3_BUCKET`은 현재 `ec2-backend/main.py`가 읽는 이름이다. 이슈 본문의 `RESULT_BUCKET`과 다르므로 백엔드와 이름을 맞춰야 한다(결정 필요). 코드가 `CORS_ALLOW_ORIGINS`를 읽는지도 아직 확인하지 않았다.
+`S3_BUCKET`은 현재 `ec2-backend/main.py`가 읽는 이름이다. 이슈 #9 본문의 `RESULT_BUCKET`은 이 이름(`S3_BUCKET`)으로 정정하기로 했다(#90). 코드가 `CORS_ALLOW_ORIGINS`를 읽는지도 아직 확인하지 않았다.
 
 ## 절차
 
@@ -55,7 +55,7 @@ Secrets Manager와 SSM Parameter Store를 쓸 수 없어서 환경 변수 파일
 
 - DB 사용자 비밀번호(#5) 전달과 실제 `backend.env` 작성
 - 백엔드 배포와 서비스 시작(#38), `/health`의 `db_connected: true` 확인
-- 환경 변수 이름 확정(`S3_BUCKET`/`RESULT_BUCKET`, `CORS_ALLOW_ORIGINS`)
+- `CORS_ALLOW_ORIGINS`를 백엔드가 읽는지 확인
 
 ## 정리
 
