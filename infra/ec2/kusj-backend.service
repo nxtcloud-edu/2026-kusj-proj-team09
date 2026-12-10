@@ -5,6 +5,9 @@
 Description=kusj-dl-18 FastAPI backend
 After=network-online.target
 Wants=network-online.target
+# 크래시 루프 방지: 2분 안에 5번 시작에 실패하면 systemd가 재시작을 멈춘다(systemctl reset-failed 후 다시 시작).
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -12,6 +15,8 @@ User=kusj
 Group=kusj
 WorkingDirectory=/opt/kusj/backend
 EnvironmentFile=/etc/kusj/backend.env
+# 코드 디렉터리는 읽기 전용이므로 .pyc를 쓰지 않는다.
+Environment=PYTHONDONTWRITEBYTECODE=1
 # --no-access-log: 요청 경로, 쿼리를 uvicorn 로그에 남기지 않는다.
 ExecStart=/opt/kusj/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --no-access-log
 Restart=on-failure

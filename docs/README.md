@@ -19,6 +19,7 @@
 | [10. 해커톤 AWS 제한 사항](./10-hackathon-aws-constraints.md) | 사용 가능 서비스, 리전, 이름·역할 규칙, 제공하지 않는 권한 | 인프라, 백엔드 |
 | [11. Lambda 성능 측정](./11-lambda-benchmark.md) | Cold/Warm 처리 시간, 메모리, 스레드 튜닝, NFR-6 비교 | AI 워커, 인프라 |
 | [12. 탐지 정확도 측정](./12-detection-accuracy.md) | 합성 데이터셋 유형별 정밀도·재현율, 미탐·오탐 원인, 개선 전후 | AI 워커, 전원 |
+| [13. 배포 가이드](./13-deploy-guide.md) | 프론트, 백엔드, Lambda 배포 명령, 상태 확인, 흔한 문제, 비용 | 전원 |
 
 ## 처음 읽는 순서
 
