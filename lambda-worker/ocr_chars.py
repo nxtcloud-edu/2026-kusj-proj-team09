@@ -19,6 +19,8 @@ import numpy as np
 Polygon = list[list[float]]  # [[x, y] x 4], 시계 방향, 좌상단 원점
 
 _ENGINE = None  # ONNX 세션을 가진 RapidOCR 엔진만 캐싱한다.
+DET_MODEL = "ch_PP-OCRv5_det_mobile.onnx"
+REC_MODEL = "korean_PP-OCRv5_rec_mobile.onnx"
 
 
 @dataclass(frozen=True)
@@ -55,9 +57,23 @@ def get_engine():
             "Rec.model_type": ModelType.MOBILE,
         }
         model_dir = Path(os.environ.get("MODEL_DIR", "lambda-worker/models")) / "ocr"
+        threads = int(os.environ.get("ORT_NUM_THREADS", "2"))
+        params["EngineConfig.onnxruntime.intra_op_num_threads"] = threads
+        params["EngineConfig.onnxruntime.inter_op_num_threads"] = 1
         if model_dir.is_dir():
+            # 로컬 모델 경로를 직접 지정해 런타임에 내려받거나 쓰지 않게 한다(Lambda `/var/task`는 읽기 전용).
+            det = model_dir / DET_MODEL
+            rec = model_dir / REC_MODEL
+            if not det.is_file() or not rec.is_file():
+                raise FileNotFoundError("OCR_MODEL_MISSING")
+            params["Det.model_path"] = str(det)
+            params["Rec.model_path"] = str(rec)
             params["Global.model_root_dir"] = str(model_dir)
-        _ENGINE = RapidOCR(params=params)
+        engine = RapidOCR(params=params)
+        # RapidOCR는 첫 호출 때 모델을 읽는다. 콜드 스타트 초기화 구간에서 미리 읽어 첫 요청이 느려지지 않게 한다.
+        for loader in ("_load_det_model", "_load_rec_model"):
+            getattr(engine, loader, lambda: None)()
+        _ENGINE = engine
     return _ENGINE
 
 

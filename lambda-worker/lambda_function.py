@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import os
 import re
 from collections import Counter
 
@@ -162,3 +163,21 @@ def lambda_handler(event, context):
         if isinstance(event, dict):  # 이벤트가 들고 있는 Base64 참조를 놓는다
             event.pop("file_base64", None)
         del data, raw
+
+
+def preload() -> None:
+    """콜드 스타트의 Init 구간에서 ONNX 모델을 미리 읽는다(첫 요청 지연 감소). 사용자 데이터는 다루지 않는다."""
+    from face_detector import get_detector
+    from ner_detector import get_model
+    from ocr_chars import get_engine
+
+    get_model()
+    get_engine()
+    get_detector()
+
+
+if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):  # Lambda 실행 환경에서만(로컬 테스트·임포트 시에는 건너뜀)
+    try:
+        preload()
+    except Exception as _exc:  # noqa: BLE001  실패해도 요청 처리에서 오류 코드로 응답한다
+        logger.error("preload_failed error_class=%s", type(_exc).__name__)
