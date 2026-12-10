@@ -1,0 +1,27 @@
+# FastAPI 백엔드 systemd 단위 (이슈 #9). /etc/systemd/system/kusj-backend.service 로 설치한다.
+# 백엔드 코드는 #38 에서 /opt/kusj/backend 에, 가상환경은 /opt/kusj/venv 에 둔다.
+# 환경 변수는 /etc/kusj/backend.env (root:kusj 640)에서 읽는다. 비밀번호는 유닛 파일, 명령행, 로그에 쓰지 않는다.
+[Unit]
+Description=kusj-dl-18 FastAPI backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kusj
+Group=kusj
+WorkingDirectory=/opt/kusj/backend
+EnvironmentFile=/etc/kusj/backend.env
+# --no-access-log: 요청 경로, 쿼리를 uvicorn 로그에 남기지 않는다.
+ExecStart=/opt/kusj/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --no-access-log
+Restart=on-failure
+RestartSec=3
+
+# 최소 권한
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
