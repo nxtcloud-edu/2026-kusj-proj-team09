@@ -64,6 +64,9 @@ _CARD = re.compile(
 
 # 숫자와 하이픈 묶음. 숫자 개수는 코드에서 10~14자리로 제한한다.
 _ACCOUNT = re.compile(r"(?<![\d-])\d{2,6}(?:-\d{2,8}){1,3}(?![\d-])")
+# 날짜(YYYY-MM-DD)로 시작하는 묶음은 계좌번호가 아니다. OCR이 날짜와 시각 사이 공백을 빼먹으면
+# "2026-12-1014:00"처럼 날짜 뒤에 숫자가 붙어 계좌 형태가 된다.
+_DATE_PREFIX = re.compile(r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])")
 
 # --- 생년월일 ---------------------------------------------------------------------
 _DATE = (
@@ -157,6 +160,8 @@ def _detect_account(text: str, others: list[Span]) -> list[Span]:
     for m in _ACCOUNT.finditer(text):
         if not 10 <= len(re.sub(r"\D", "", m.group())) <= 14:
             continue
+        if _DATE_PREFIX.match(m.group()):
+            continue
         span = Span(m.start(), m.end(), "ACCOUNT", SOURCE_REGEX, _CONF["ACCOUNT"])
         if not any(_overlaps(span, o) for o in others):
             spans.append(span)
@@ -192,7 +197,7 @@ Y_CENTER_RATIO = 0.6  # 라벨 높이 대비 Y 중심 허용 차이
 _ANCHORS: dict[str, tuple[str, ...]] = {
     "NAME": (
         "성명", "이름", "받는분", "받는사람", "받으시는분", "수령인", "수취인", "수신인",
-        "예금주", "고객명", "성함",
+        "예금주", "고객명", "성함", "담당자", "작성자", "신청인",
     ),
     "ADDRESS": ("주소", "배송지", "배송주소", "도착지", "받는주소", "거주지", "자택주소"),
     "ACCOUNT": ("계좌번호", "계좌", "입금계좌", "환불계좌"),
@@ -218,6 +223,20 @@ _ANCHOR_RE = re.compile(
     + r")(?P<sep>\s*[:：]\s*|\s+|$)(?P<value>.*)$",
     re.IGNORECASE | re.DOTALL,
 )
+# 박스 끝에 붙은 라벨("안녕하세요, 담당자"처럼 OCR이 앞 문구와 라벨을 한 박스로 묶은 경우).
+# 값은 오른쪽 박스에서 찾는다. 라벨 앞은 박스 시작이거나 공백·쉼표·마침표여야 한다.
+_ANCHOR_TAIL_RE = re.compile(
+    r"(?:^|[\s,，.])(?P<kw>"
+    + "|".join(f"(?P<k{i}>{_keyword_pattern(w)})" for i, (w, _) in enumerate(_ANCHOR_LOOKUP))
+    + r")\s*[:：]?\s*$",
+    re.IGNORECASE,
+)
+# 박스 끝 라벨 뒤의 이름은 문장 속 단어일 수 있어 한글 2~5자만 받는다.
+_HANGUL_NAME = re.compile(r"^[가-힣]{2,5}$")
+
+def _keyword_type(m: re.Match) -> str:
+    index = next(i for i in range(len(_ANCHOR_LOOKUP)) if m.group(f"k{i}") is not None)
+    return _ANCHOR_LOOKUP[index][1]
 
 
 @dataclass(frozen=True)
@@ -301,21 +320,25 @@ def detect_anchor(boxes: list[TextBox]) -> list[Span]:
     spans: list[Span] = []
     for box in boxes:
         m = _ANCHOR_RE.match(box.text)
-        if not m:
-            continue
-        kw_index = next(i for i in range(len(_ANCHOR_LOOKUP)) if m.group(f"k{i}") is not None)
-        type_ = _ANCHOR_LOOKUP[kw_index][1]
-
         found = None
-        if m.group("value").strip():
-            found = _stripped_span(box.text, box.offset, m.start("value"), m.end("value"))
-            value = box.text[m.start("value") : m.end("value")].strip()
+        tail = False
+        if m:
+            type_ = _keyword_type(m)
+            if m.group("value").strip():
+                found = _stripped_span(box.text, box.offset, m.start("value"), m.end("value"))
+                value = box.text[m.start("value") : m.end("value")].strip()
         else:
+            m = _ANCHOR_TAIL_RE.search(box.text)
+            if not m:
+                continue
+            type_ = _keyword_type(m)
+            tail = True
+        if found is None:
             target = _nearest_right(box, boxes)
             if target is not None:
                 found = _stripped_span(target.text, target.offset, 0, len(target.text))
                 value = target.text.strip()
-        if found and _value_ok(type_, value):
+        if found and _value_ok(type_, value) and (not tail or type_ != "NAME" or _HANGUL_NAME.match(value)):
             spans.append(Span(found[0], found[1], type_, SOURCE_ANCHOR, _ANCHOR_CONF))
     return sorted(spans, key=lambda s: (s.start, s.end, s.type))
 
