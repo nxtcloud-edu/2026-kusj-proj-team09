@@ -13,7 +13,7 @@ flowchart LR
         G["API Gateway HTTP API<br/>HTTPS 종단 (기본 도메인)<br/>통합 타임아웃 30초"]
         subgraph VPC["기본 VPC (Public Subnet만 사용)"]
             N["EC2 t3.small<br/>Nginx + FastAPI"]
-            R[("RDS PostgreSQL<br/>퍼블릭 액세스 + 보안 그룹")]
+            R[("공유 RDS MySQL 8.4<br/>전용 DB · 퍼블릭 · TLS")]
         end
         L["Lambda (zip, ARM64)<br/>OCR · NER · 얼굴 탐지<br/>(좌표만 반환)"]
         S[("S3<br/>보관 결과물<br/>SSE-S3 · 1일 Lifecycle")]
@@ -38,7 +38,7 @@ flowchart LR
 | EC2 | Nginx 리버스 프록시, FastAPI 백엔드 | 업로드 검증, 작업 기록, Presigned URL 발급처럼 항상 응답해야 하는 제어 계층 |
 | Lambda | zip 배포(ARM64) 개인정보 탐지 워커. 모델 파일을 zip에 포함 | OCR과 AI 추론은 요청 시점에만 CPU와 메모리를 씀. 무상태로 자동 확장하고, 실행이 끝나면 메모리가 격리된 채 사라짐. 코드에서 S3 등 저장소에 접근하지 않음 |
 | S3 | 사용자가 보관을 선택한 마스킹 결과물 저장소 | 브라우저가 Presigned URL로 직접 올리고 받으므로 백엔드 대역폭을 쓰지 않음. 24시간 후 자동 삭제 |
-| RDS | 작업 기록, 상태, 보관 결과 키 | 사용자별 이력, 탐지 통계, 보관 여부를 관계형 데이터로 저장 |
+| RDS (공유 MySQL) | 작업 기록, 상태, 보관 결과 키 | 사용자별 이력, 탐지 통계, 보관 여부를 관계형 데이터로 저장 |
 
 ## 3. 처리 흐름
 
@@ -99,12 +99,12 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | Amplify | AWS 관리형 | 기본 도메인(`*.amplifyapp.com`)의 HTTPS를 그대로 사용 |
 | API Gateway | AWS 관리형 | HTTP API 기본 도메인(`*.execute-api.us-east-1.amazonaws.com`). `ANY /{proxy+}` → EC2 퍼블릭 DNS 80번 포트. 통합 타임아웃 30초 |
-| EC2 | 기본 VPC의 Public Subnet | 인바운드 80(API Gateway 프록시), 관리자 IP 한정 22. 443은 열지 않음(TLS는 API Gateway가 종단) |
-| RDS | 기본 VPC (퍼블릭 액세스 허용) | Private Subnet을 만들 수 없어 퍼블릭 엔드포인트로 생성. 5432는 EC2 보안 그룹과 관리자 IP만 허용 |
+| EC2 | 기본 VPC의 Public Subnet. `t3.small`(허용 AMI `ami-011b8ec6f167df73e`, 키 `kusj-dl-18-key`, 프로필 `SafeInstanceProfile-kusj-dl-18`)을 새로 생성 | 인바운드 80(API Gateway 프록시), 관리자 IP 한정 22. 443은 열지 않음(TLS는 API Gateway가 종단) |
+| RDS | 공유 인스턴스 `nxt-kusj-dl-3tier` (MySQL 8.4, 퍼블릭 액세스) | 우리가 만들지 않고 운영자가 안내한 공유 인스턴스에 전용 DB `kusj_dl_18`과 전용 사용자만 만듦. 3306은 인터넷에 열려 있고 TLS를 요구함. 인스턴스 설정과 다른 팀 DB는 건드리지 않음 |
 | Lambda | AWS 관리형 VPC (기본) | VPC에 넣지 않아 NAT Gateway 비용과 Cold Start를 줄임. RDS와 S3에 접근하지 않음 |
 | S3 | - | 퍼블릭 액세스 차단(요청 보호 정책은 아래 6절). 버킷 정책으로 `aws:SecureTransport=false` 요청 Deny |
 
-> **폐기**: 이전 설계의 Private Subnet 배치(RDS를 EC2 보안 그룹에서만 접근)는 해커톤 계정에서 Private Subnet 권한이 없어 폐기했습니다 ([10. 해커톤 AWS 제한 사항](./10-hackathon-aws-constraints.md)). RDS 퍼블릭 액세스의 보호는 보안 그룹과 DB 계정 비밀번호에 의존합니다.
+> **폐기**: 이전 설계의 Private Subnet 배치(RDS를 EC2 보안 그룹에서만 접근)와 "RDS PostgreSQL을 직접 생성"은 폐기했습니다. 해커톤 계정에는 Private Subnet 권한과 RDS 생성 권한(`rds:CreateDBInstance`)이 없습니다 ([10. 해커톤 AWS 제한 사항](./10-hackathon-aws-constraints.md)). DB는 공유 MySQL 인스턴스이며 보호는 전용 사용자의 비밀번호와 TLS에 의존합니다 ([07. 5절](./07-database.md#5-공유-mysql-인스턴스와-접속-정보)).
 
 ### 4.1 알려진 한계
 
@@ -112,6 +112,7 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | 통합 타임아웃 | HTTP API 통합 타임아웃은 최대 30초라 Lambda 타임아웃(60초)보다 짧음. 오래 걸리는 PDF는 API Gateway가 504를 반환할 수 있음 | 페이지 수 상한은 3주차 벤치마크 후 결정 ([09](./09-testing-and-demo.md#3-측정-항목)). 백엔드 `WORKER_TIMEOUT`(504)과 API Gateway의 504를 구분해 기록 |
 | EC2 IP 변동 | Elastic IP 할당이 막혀 있어 EC2를 재시작하면 공개 IP·DNS가 바뀜 | 통합 URI를 갱신하는 스크립트(`infra/scripts/`)로 복구 |
+| DB 노출 | 공유 RDS의 3306이 인터넷에 열려 있어 DB 사용자 비밀번호가 유일한 방어선이고, 다른 팀도 같은 인스턴스를 써서 접근할 수 있음 | 전용 사용자에게 `kusj_dl_18` 권한만 주고 TLS 요구. 비밀번호는 EC2 `.env`로만 전달. 민감 데이터는 저장하지 않음(원본, OCR 텍스트 없음) |
 | EC2 직접 접근 | EC2 공개 주소로 API Gateway를 거치지 않고 접근할 수 있음 | MVP에서는 허용. 접근 통제는 FastAPI의 검증에 의존 |
 | 계정 정책 지연 | 리소스 생성 후 약 1분간 수정·삭제·호출이 거부됨 | 배포 스크립트에 대기와 재시도를 넣음 |
 
@@ -127,7 +128,7 @@ sequenceDiagram
 
 - 위 동작은 코드가 필요로 하는 범위이며, 두 역할이 실제로 허용하는 범위는 계정 정책을 따릅니다. 부족하면 999 채널에 요청합니다.
 - **Lambda는 코드로 S3에 접근하지 않습니다.** 탐지 결과는 응답으로만 돌려줍니다. `SafeRole`에 S3 권한이 없으므로 모델 파일도 런타임에 내려받지 않고 zip 패키지에 포함합니다.
-- DB 접속 정보는 Secrets Manager를 쓸 수 없어 EC2의 `.env`로 주입합니다 ([07. 데이터베이스](./07-database.md#5-접속-정보-주입)). 자격 증명(Access Key)은 코드와 설정에 넣지 않습니다.
+- DB 접속 정보는 Secrets Manager를 쓸 수 없어 EC2의 `.env`로 주입합니다 ([07. 데이터베이스](./07-database.md#5-공유-mysql-인스턴스와-접속-정보)). 자격 증명(Access Key)은 코드와 설정에 넣지 않습니다.
 
 ## 6. S3
 

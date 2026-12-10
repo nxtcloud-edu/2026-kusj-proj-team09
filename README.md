@@ -67,7 +67,7 @@ flowchart LR
         G["API Gateway HTTP API<br/>HTTPS 종단 (기본 도메인)<br/>통합 타임아웃 30초"]
         subgraph VPC["기본 VPC (Public Subnet만 사용)"]
             N["EC2 t3.small<br/>Nginx + FastAPI"]
-            R[("RDS PostgreSQL<br/>퍼블릭 액세스 + 보안 그룹")]
+            R[("공유 RDS MySQL 8.4<br/>전용 DB · 퍼블릭 · TLS")]
         end
         L["Lambda (zip, ARM64)<br/>OCR · NER · 얼굴 탐지<br/>(좌표만 반환)"]
         S[("S3<br/>보관 결과물<br/>SSE-S3 · 1일 Lifecycle")]
@@ -99,7 +99,7 @@ flowchart LR
 | 영역 | 기술 |
 | :--- | :--- |
 | 프론트엔드 | HTML, CSS, JavaScript, Canvas, PDF.js, pdf-lib |
-| 백엔드 | Python, FastAPI, PostgreSQL, boto3 |
+| 백엔드 | Python, FastAPI, MySQL 8, boto3 |
 | AI 워커 | RapidOCR (PP-OCRv5 한국어), KoELECTRA NER (INT8 ONNX), YuNet, OpenCV, PyMuPDF, ONNX Runtime |
 | 인프라 | AWS Amplify, API Gateway (HTTP API), EC2, Lambda (ARM64 zip), S3, RDS, Nginx. 리전 `us-east-1` ([10](./docs/10-hackathon-aws-constraints.md)) |
 
@@ -138,7 +138,7 @@ flowchart LR
 ├── ec2-backend/
 │   ├── requirements.txt
 │   ├── main.py                # FastAPI: 검증, RDS/Lambda 연동, Presigned URL
-│   ├── db.py                  # PostgreSQL 커넥션 풀, 쿼리
+│   ├── db.py                  # MySQL 커넥션 풀, 쿼리
 │   └── schema.sql
 └── frontend/
     ├── index.html             # 업로드, 유형 선택, 미리보기·보정, 이력
