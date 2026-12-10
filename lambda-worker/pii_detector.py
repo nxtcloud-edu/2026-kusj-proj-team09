@@ -358,3 +358,17 @@ def merge_spans(*groups: list[Span]) -> list[Span]:
             )
             kept = [k for k in kept if k not in same] + [merged]
     return sorted(kept, key=lambda s: (s.start, s.end, s.type))
+
+
+def detect_text(text: str, boxes: list[TextBox] | None = None) -> list[Span]:
+    """1~3단계를 모두 돌려 병합한 구간을 반환한다.
+
+    `boxes`가 없으면 공간 정보가 필요한 2단계(앵커)는 건너뛴다. NER 모델 파일이 없으면
+    `FileNotFoundError`가 그대로 올라간다(호출자가 오류 코드로 바꾼다).
+    """
+    from ner_detector import detect_ner
+
+    groups = [detect_regex(text), detect_ner(text)]
+    if boxes:
+        groups.append(detect_anchor(boxes))
+    return merge_spans(*groups)
