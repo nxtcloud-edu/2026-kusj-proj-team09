@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>자동 민감정보 마스킹 서비스</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 상단 네비게이션 바 -->
+  <header class="top-bar">
+    <div class="top-bar__inner">
+      <h1 class="logo">자동 민감정보 마스킹</h1>
+      <nav>
+        <!-- #45 작업 이력 화면으로 전환할 버튼 (현재는 안내 표시) -->
+        <button type="button" id="btn-history" class="btn btn--ghost">작업 이력</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 오류 메시지 알림 영역 (API 오류 코드 및 브라우저 사전 검증 실패 시 표시) -->
+    <div id="error-banner" class="alert alert--error hidden" role="alert">
+      <strong id="error-title">오류</strong>
+      <p id="error-message"></p>
+    </div>
+
+    <!-- 1. 면책 동의 섹션 (FR-8: 동의 전까지 업로드 기능 비활성화) -->
+    <section id="disclaimer-section" class="card disclaimer-card">
+      <h2>서비스 이용 및 면책 동의</h2>
+      <ul class="disclaimer-list">
+        <li>AI 자동 탐지는 문서 화질이나 형식에 따라 일부 개인정보를 놓칠 수 있으며, <strong>최종 확인 및 배포 책임은 사용자에게 있습니다.</strong></li>
+        <li>원본 파일과 마스킹 결과물은 서버에 저장되지 않으며, <strong>모든 이미지·PDF 합성은 사용자의 브라우저 메모리에서만 처리</strong>됩니다.</li>
+        <li>분석을 위해 전송되는 이미지는 위치(GPS) 등 EXIF 메타데이터가 제거되고 용량이 축소된 사본만 사용됩니다.</li>
+      </ul>
+      <div class="disclaimer-actions">
+        <label class="checkbox-label">
+          <input type="checkbox" id="chk-disclaimer" />
+          <span>위 안내 사항을 모두 확인하였으며 이에 동의합니다.</span>
+        </label>
+        <button type="button" id="btn-accept-disclaimer" class="btn btn--primary" disabled>
+          동의하고 시작하기
+        </button>
+      </div>
+    </section>
+
+    <!-- 2. 업로드 및 기본 마스킹 유형 선택 섹션 (FR-1, FR-2) -->
+    <section id="upload-section" class="card upload-card is-locked" aria-disabled="true">
+      <div class="section-header">
+        <h2>1. 문서 또는 이미지 업로드</h2>
+        <span id="lock-badge" class="badge badge--warn">면책 동의 필요</span>
+      </div>
+
+      <!-- 드래그 앤 드롭 및 파일 선택 영역 -->
+      <div id="drop-zone" class="drop-zone" tabindex="0">
+        <p class="drop-zone__title">파일을 이곳에 드래그 앤 드롭하거나 아래 버튼을 눌러 선택하세요</p>
+        <p class="drop-zone__desc">지원 형식: PNG, JPEG (원본 최대 10MB) / PDF (최대 4MB, 10페이지 이하)</p>
+        <input type="file" id="file-input" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" hidden />
+        <button type="button" id="btn-select-file" class="btn btn--secondary" disabled>
+          파일 선택하기
+        </button>
+      </div>
+
+      <!-- 선택된 파일 및 분석용 사본 변환 결과 요약 표시 -->
+      <div id="file-summary" class="file-summary hidden">
+        <div class="file-summary__info">
+          <strong id="selected-file-name">선택된 파일</strong>
+          <span id="selected-file-meta" class="text-muted"></span>
+        </div>
+        <button type="button" id="btn-clear-file" class="btn btn--ghost btn--sm">선택 해제</button>
+      </div>
+
+      <!-- 기본 마스킹 유형 선택 영역 (FR-2) -->
+      <div class="mask-options">
+        <h3>2. 기본 마스킹 유형 선택</h3>
+        <p class="text-muted">탐지 후 미리보기 화면에서 유형별·개별로 언제든 다시 켜고 끌 수 있습니다.</p>
+
+        <!-- 주민등록번호 전용 옵션 (전체 vs 뒷자리만) -->
+        <div class="rrn-option-box">
+          <label class="checkbox-label">
+            <input type="checkbox" id="chk-type-rrn" value="RRN" checked />
+            <strong>주민등록번호</strong>
+          </label>
+          <div class="radio-group" id="rrn-mode-group">
+            <label class="radio-label">
+              <input type="radio" name="rrnMode" value="BACK_ONLY" checked />
+              <span>뒷자리만 가리기</span>
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="rrnMode" value="FULL" />
+              <span>전체 가리기</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 나머지 개인정보 유형 체크박스 목록 (JS에서 동적 렌더링) -->
+        <div id="mask-type-grid" class="type-grid"></div>
+      </div>
+
+      <!-- 탐지 시작 실행 버튼 -->
+      <div class="submit-row">
+        <button type="button" id="btn-start-detect" class="btn btn--primary btn--lg" disabled>
+          개인정보 탐지 시작
+        </button>
+      </div>
+    </section>
+
+    <!-- 3. 탐지 완료 결과 요약 섹션 (#43 미리보기 에디터 연결 전 확인용) -->
+    <section id="result-preview-placeholder" class="card hidden">
+      <div class="section-header">
+        <h2>탐지 요청 완료 (에디터 준비 상태)</h2>
+        <button type="button" id="btn-new-file" class="btn btn--secondary btn--sm">새 파일 올리기</button>
+      </div>
+      <div id="job-result-summary" class="result-summary-box"></div>
+    </section>
+  </main>
+
+  <!-- 탐지 중 로딩 오버레이 (동기 API 응답 대기 시 표시) -->
+  <div id="loading-overlay" class="loading-overlay hidden" aria-live="polite">
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <p id="loading-text">분석용 사본을 생성하고 개인정보를 탐지하는 중입니다...</p>
+      <span class="text-muted">문서 페이지 수에 따라 몇 초 정도 걸릴 수 있습니다.</span>
+    </div>
+  </div>
+
+  <!-- ES Module 방식으로 분리된 스크립트 로드 -->
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
