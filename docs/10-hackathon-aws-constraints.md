@@ -45,7 +45,7 @@
 | 리전 | `us-east-1`만 사용 가능. 다른 리전은 활동 제한. 동작이 이상하면 리전부터 확인 |
 | Bedrock | 미국 전 리전에서 사용 가능. 모델 추론 프로필(inference profile) ID는 `us`로 시작 |
 | EC2 | 인스턴스 타입은 `t3.nano`~`t3.medium`. 생성 후 인스턴스 프로필을 `SafeInstanceProfile-kusj-dl-18`로 교체 |
-| RDS | 엔진은 MySQL 또는 PostgreSQL. 템플릿은 Free Tier(샌드박스). 생성 시 EC2 연결은 하지 않고 퍼블릭 액세스 허용 |
+| RDS | 엔진은 MySQL 또는 PostgreSQL. 템플릿은 Free Tier(샌드박스). 생성 시 EC2 연결은 하지 않고 퍼블릭 액세스 허용. 단 이 계정은 인스턴스를 만들 수 없어 공유 인스턴스를 씀 ([6절](#6-실측-결과)) |
 | Lambda | 함수 생성 시 새 역할을 만들지 않고 기존 역할 `SafeRole-kusj-dl-18` 선택. 함수 이름은 `kusj-dl-18`로 시작. 최초 생성 직후 5초 정도 지연이 있으며, 새로고침하면 정상 접근 |
 | S3 | 버킷 이름은 항상 `kusj-dl-18`로 시작 |
 | Access Key | 발급 불가. 자원에 IAM 역할을 연결해서 사용 |
@@ -78,7 +78,7 @@ Access Key를 쓰지 않으므로 코드와 설정에 자격 증명을 넣지 �
 | 기존 문서 내용 | 제한과의 충돌 | 상태 |
 | :--- | :--- | :--- |
 | 모든 리소스를 서울 리전(`ap-northeast-2`)에 고정 ([02](./02-privacy-compliance.md), [05](./05-api.md)) | 사용 가능한 리전은 `us-east-1`뿐 | 해소됨: `us-east-1` 사용, 서울 고정 폐기. **남음**: 국외 이전 서사와 운영 시 리전은 팀 결정 필요 ([02](./02-privacy-compliance.md)) |
-| RDS를 Private Subnet에 두고 EC2 보안 그룹에서만 접근 | Private Subnet 권한이 없고 RDS는 퍼블릭 액세스로 생성 | 해소됨: 기본 VPC에 퍼블릭 RDS와 보안 그룹으로 변경 ([03](./03-architecture.md#4-네트워크)). 퍼블릭 노출은 한계로 남음 |
+| RDS PostgreSQL을 직접 만들어 Private Subnet에 두고 EC2 보안 그룹에서만 접근 | Private Subnet 권한이 없고 `rds:CreateDBInstance`가 거부됨 | 해소됨(변경): 공유 MySQL 8.4 인스턴스에 전용 DB를 만들어 사용 ([03](./03-architecture.md#4-네트워크), [07](./07-database.md#5-공유-mysql-인스턴스와-접속-정보)). **남음**: 3306이 인터넷에 열려 비밀번호가 유일한 방어선이고, 다른 팀이 같은 인스턴스를 씀 |
 | Lambda 컨테이너 이미지 | ECR 접근이 `ControlOnlyOwnResources`로 명시적 거부됨 (실측) | 해소됨: zip 배포(ARM64, 압축 해제 250MB 이내, 모델 포함) ([04](./04-detection-pipeline.md)) |
 | 서비스별 IAM 최소 권한 역할 | EC2와 Lambda가 `SafeInstanceProfile-kusj-dl-18`, `SafeRole-kusj-dl-18`만 사용 | 해소됨: 고정 역할 두 개로 변경. **남음**: 서비스별 권한 분리는 불가 ([03](./03-architecture.md#5-iam)) |
 | CloudWatch 로그 기반 운영 | 모니터링 서비스 허용 목록에 없음. Lambda 기본 로그 외 사용 가능 여부 확인 필요 | 남음: 조회 가능 여부는 배포 후 확인하고, 불가하면 로컬 테스트로 대체 ([09](./09-testing-and-demo.md#31-cloudwatch-검증-방법)) |
@@ -103,9 +103,11 @@ Access Key를 쓰지 않으므로 코드와 설정에 자격 증명을 넣지 �
 | EC2 `t3.medium`, `t3.large` | 거부 |
 | Elastic IP | 불가 |
 | Secrets Manager, SSM Parameter, ACM, Route 53 | 불가 |
+| `rds:CreateDBInstance` | 허용 정책 없음으로 거부 |
+| 공유 RDS `nxt-kusj-dl-3tier` | MySQL 8.4, 3306, 퍼블릭. 이 PC에서 TCP 연결 확인 |
 
 위 결과에 따른 영향은 다음과 같습니다.
 
 - 생성 직후 약 1분은 리소스에 태그가 붙지 않아 수정·삭제가 거부될 수 있으므로, 배포 스크립트에 대기와 재시도를 넣습니다.
 - Amplify 앱은 삭제할 수 없으므로 새로 만들지 않고 기존 앱을 재사용합니다.
-- `t3.medium`이 거부되어 EC2는 `t3.small`을 씁니다. 위 3절의 "`t3.nano`~`t3.medium`" 서술과 실측이 다르므로 실측을 따릅니다.
+- `t3.medium`이 거부되어 EC2는 `t3.small`을 새로 만들어 씁니다(기존 `m5.large` 인스턴스는 쓰지 않음). 위 3절의 "`t3.nano`~`t3.medium`" 서술과 실측이 다르므로 실측을 따릅니다.
