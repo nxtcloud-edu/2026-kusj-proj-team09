@@ -67,3 +67,14 @@ powershell -NoProfile -File infra/scripts/deploy-lambda.ps1 -ZipPath lambda-work
 - 정리 대상: 추론에 필요 없는 패키지(sympy, huggingface_hub 등), 테스트, `__pycache__`, `*.pyi`, 헤더, RapidOCR 기본 모델(미사용).
 - 정리 규칙은 `-PruneOnly <site-packages 사본>`으로 적용해 로컬 테스트가 그대로 통과하는지 확인할 수 있습니다.
 - Lambda 환경(`AWS_LAMBDA_FUNCTION_NAME`)에서는 모듈 로드 시 NER, OCR, YuNet 모델을 미리 읽습니다(Init 구간).
+
+### onnxruntime 버전 (Lambda ARM64)
+
+`requirements.txt`는 Python 3.11 이상(Lambda `python3.12`)에서 `onnxruntime==1.27.0`을 고정합니다.
+
+- 1.17~1.25: Lambda ARM64에서 `/sys/devices/system/cpu/possible`을 읽지 못해 cpuinfo 초기화가 실패하고 `DefaultLogger` 예외로 프로세스가 중단됩니다(1.17.3, 1.18.1, 1.19.2, 1.20.1, 1.22.1, 1.23.2, 1.24.3, 1.25.1 실측). 관련 이슈: [microsoft/onnxruntime#10038](https://github.com/microsoft/onnxruntime/issues/10038).
+- 1.27.0: 경고만 남기고 정상 동작(실측).
+- 1.29 이상: 기본 텔레메트리가 켜져 있어(실행 로그에 텔레메트리 기기 ID 저장 시도) 개인정보 서비스에는 쓰지 않습니다.
+- 로컬 Python 3.10 환경은 1.27을 설치할 수 없어 호환되는 최신 버전을 씁니다.
+
+빌드에는 pip 23 이상이 필요합니다(pip 22는 `--target` 설치에서 Requires-Python을 실행 중인 Python으로 검사함). 예: `-Python C:\...\Python312\python.exe`.
