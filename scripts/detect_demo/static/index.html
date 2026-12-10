@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개인정보 탐지 데모</title>
+<style>
+  :root { --bg: #f5f6f8; --line: #d0d4da; --text: #1d2330; --muted: #5b6474; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; color: var(--text); background: var(--bg); }
+  #banner { position: sticky; top: 0; z-index: 10; padding: 10px 16px; font-weight: 600; background: #fff3cd; border-bottom: 1px solid #e6c766; }
+  #banner.local { background: #e3f4e8; border-color: #8cc79c; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 12px 16px 0; }
+  header h1 { margin: 0; font-size: 20px; }
+  header span { color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px; }
+  aside, section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  aside h2 { font-size: 14px; margin: 14px 0 6px; }
+  #drop { border: 2px dashed #9aa3b2; border-radius: 8px; padding: 18px 10px; text-align: center; cursor: pointer; color: var(--muted); }
+  #drop.over { background: #eef3ff; border-color: #3d6df2; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 14px; }
+  .swatch { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+  .count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+  button.on { background: #1d2330; color: #fff; border-color: #1d2330; }
+  button:disabled { opacity: .5; cursor: default; }
+  #meta { font-size: 13px; color: var(--muted); line-height: 1.6; }
+  #error { display: none; padding: 10px; border-radius: 6px; background: #fdecea; border: 1px solid #f0a8a0; margin-bottom: 10px; }
+  #toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  #canvasWrap { overflow: auto; max-height: calc(100vh - 210px); border: 1px solid var(--line); background: #e9ebef; }
+  canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; }
+  #empty { color: var(--muted); padding: 40px; text-align: center; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="banner">모드 확인 중…</div>
+<header><h1>개인정보 탐지 데모</h1><span>로컬 전용 · 탐지 결과 확인용</span></header>
+<main>
+  <aside>
+    <div id="drop" tabindex="0">여기에 파일을 끌어 놓거나 눌러서 고르세요<br><small>PNG, JPEG(10MB 이하), PDF(4MB, 10쪽 이하)</small></div>
+    <input id="file" type="file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" hidden>
+    <h2>처리 정보</h2>
+    <div id="meta">파일을 올리면 표시됩니다.</div>
+    <h2>유형</h2>
+    <div id="types"></div>
+    <h2>표시</h2>
+    <label class="row"><input type="checkbox" id="showText"> 텍스트 박스 표시</label>
+    <label class="row"><input type="checkbox" id="rrnBack"> 주민등록번호는 뒷자리만 칠하기</label>
+    <p style="font-size:12px;color:var(--muted)">영역을 누르면 그 영역만 켜고 끌 수 있습니다(꺼진 영역은 점선).</p>
+  </aside>
+  <section>
+    <div id="error"></div>
+    <div id="toolbar">
+      <button id="btnOutline" class="on">영역 보기</button>
+      <button id="btnPaint">칠한 결과 미리보기</button>
+      <button id="btnOriginal" title="누르고 있는 동안 원본을 보여 줍니다">원본 보기(누르는 동안)</button>
+      <span style="flex:1"></span>
+      <button id="prev" disabled>◀</button><span id="pageInfo">-</span><button id="next" disabled>▶</button>
+    </div>
+    <div id="canvasWrap"><div id="empty">아직 올린 파일이 없습니다.</div><canvas id="view" hidden></canvas></div>
+  </section>
+</main>
+<script>
+"use strict";
+const COLORS = { RRN: "#d7263d", PHONE: "#1b998b", EMAIL: "#2e86ab", CARD: "#f46036", ACCOUNT: "#8e44ad",
+  BIRTH_DATE: "#c5a100", NAME: "#e84393", ADDRESS: "#0984e3", FACE: "#ff7f00", CODE: "#2d3436" };
+const LABELS = { RRN: "주민등록번호", PHONE: "전화번호", EMAIL: "이메일", CARD: "카드번호", ACCOUNT: "계좌번호",
+  BIRTH_DATE: "생년월일", NAME: "이름", ADDRESS: "주소", FACE: "얼굴", CODE: "QR·바코드" };
+const PAGE_MODE = { ELECTRONIC: "전자", SCANNED: "스캔", IMAGE: "이미지" };
+const $ = (id) => document.getElementById(id);
+const canvas = $("view"), ctx = canvas.getContext("2d");
+const state = { data: null, page: 1, images: {}, typeOn: {}, off: new Set(), view: "outline", holding: false };
+
+fetch("/api/info").then((r) => r.json()).then((info) => {
+  $("banner").textContent = info.banner;
+  $("banner").classList.toggle("local", info.mode === "local");
+});
+
+// --- 업로드 ---
+const drop = $("drop");
+drop.addEventListener("click", () => $("file").click());
+drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") $("file").click(); });
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); });
+$("file").addEventListener("change", (e) => { if (e.target.files[0]) upload(e.target.files[0]); e.target.value = ""; });
+
+async function upload(file) {
+  showError(null);
+  $("meta").textContent = "탐지 중…";
+  const started = performance.now();
+  let body;
+  try {
+    const resp = await fetch("/api/detect", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    body = await resp.json();
+  } catch (err) {
+    showError({ error_code: "NETWORK", message: "서버에 연결할 수 없습니다." });
+    $("meta").textContent = "";
+    return;
+  }
+  const roundTrip = Math.round(performance.now() - started);
+  const res = body.result || {};
+  if (!res.ok) {
+    showError(res);
+    $("meta").textContent = `응답 시간 ${roundTrip}ms`;
+    clearView();
+    return;
+  }
+  state.data = body;
+  state.page = 1;
+  state.off = new Set();
+  state.typeOn = {};
+  for (const d of res.detections) state.typeOn[d.type] = true;
+  state.images = {};
+  await Promise.all(body.display.pages.map((p) => new Promise((ok) => {
+    const img = new Image();
+    img.onload = () => { state.images[p.page] = img; ok(); };
+    img.onerror = ok;
+    img.src = p.image;
+  })));
+  renderMeta(body, roundTrip);
+  renderTypes();
+  draw();
+}
+
+function showError(res) {
+  const box = $("error");
+  if (!res) { box.style.display = "none"; box.textContent = ""; return; }
+  box.style.display = "block";
+  box.textContent = `${res.error_code || "ERROR"}: ${res.message || "오류가 났습니다."}`;
+}
+
+function clearView() {
+  state.data = null;
+  canvas.hidden = true;
+  $("empty").hidden = false;
+  $("types").textContent = "";
+  $("pageInfo").textContent = "-";
+  $("prev").disabled = $("next").disabled = true;
+}
+
+function renderMeta(body, roundTrip) {
+  const res = body.result;
+  const lines = [
+    `모드: ${body.mode === "lambda" ? "Lambda(us-east-1)" : "로컬 핸들러"}`,
+    `처리 방식: ${res.pipeline_mode} · ${res.page_count}쪽`,
+    "쪽별 모드: " + res.pages.map((p) => `${p.page}쪽 ${PAGE_MODE[p.mode] || p.mode}`).join(", "),
+    `탐지 ${res.summary.detected_count}건 · 텍스트 박스 ${res.text_boxes.length}개`,
+    `탐지 호출 ${body.detect_ms}ms · 서버 전체 ${body.elapsed_ms}ms · 왕복 ${roundTrip}ms`,
+  ];
+  if (body.analysis && body.analysis.width) {
+    lines.push(`분석용 사본: ${body.analysis.width}×${body.analysis.height}px, ${(body.analysis.bytes / 1024).toFixed(0)}KB${body.analysis.resized ? " (4MB 초과로 축소)" : ""}`);
+  }
+  $("meta").textContent = "";
+  for (const line of lines) { const div = document.createElement("div"); div.textContent = line; $("meta").appendChild(div); }
+}
+
+function renderTypes() {
+  const box = $("types");
+  box.textContent = "";
+  const counts = state.data.result.summary.by_type;
+  for (const type of Object.keys(counts).sort()) {
+    const label = document.createElement("label");
+    label.className = "row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = state.typeOn[type];
+    cb.addEventListener("change", () => { state.typeOn[type] = cb.checked; draw(); });
+    const sw = document.createElement("span");
+    sw.className = "swatch";
+    sw.style.background = COLORS[type] || "#555";
+    const name = document.createElement("span");
+    name.textContent = `${LABELS[type] || type} (${type})`;
+    const count = document.createElement("span");
+    count.className = "count";
+    count.textContent = counts[type];
+    label.append(cb, sw, name, count);
+    box.appendChild(label);
+  }
+}
+
+// --- 좌표 변환 (docs/05 1.3) ---
+// 이미지: 좌표는 분석용 사본 픽셀 → × (표시 이미지 너비 / pages[0].width)
+// PDF: 좌표는 회전 반영 pt → × 렌더링 배율(scale = 렌더링 폭 / 쪽 너비 pt)
+function pageScale(pageNo) {
+  const disp = state.data.display.pages.find((p) => p.page === pageNo);
+  const meta = state.data.result.pages.find((p) => p.page === pageNo);
+  if (!disp || !meta) return 1;
+  if (state.data.display.file_type === "IMAGE") return disp.width / meta.width;
+  return disp.scale;
+}
+const toCanvas = (poly, s) => poly.map(([x, y]) => [x * s, y * s]);
+
+function isOn(d) { return state.typeOn[d.type] && !state.off.has(d.id); }
+
+function pathOf(poly) {
+  ctx.beginPath();
+  poly.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+}
+
+function draw() {
+  if (!state.data) return;
+  const pages = state.data.display.pages;
+  const img = state.images[state.page];
+  if (!img) return;
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.hidden = false;
+  $("empty").hidden = true;
+  $("pageInfo").textContent = ` ${state.page} / ${pages.length} `;
+  $("prev").disabled = state.page <= 1;
+  $("next").disabled = state.page >= pages.length;
+  ctx.drawImage(img, 0, 0);
+  if (state.holding) return; // 원본 보기
+  const s = pageScale(state.page);
+  const res = state.data.result;
+  const dets = res.detections.filter((d) => d.page === state.page);
+  const lw = Math.max(2, canvas.width / 500);
+  if ($("showText").checked) {
+    ctx.strokeStyle = "rgba(90,90,90,.7)";
+    ctx.lineWidth = Math.max(1, lw / 2);
+    ctx.setLineDash([]);
+    for (const t of res.text_boxes.filter((b) => b.page === state.page)) { pathOf(toCanvas(t.polygon, s)); ctx.stroke(); }
+  }
+  if (state.view === "paint") {
+    ctx.fillStyle = "#000";
+    for (const d of dets) {
+      if (!isOn(d)) continue;
+      const poly = d.type === "RRN" && $("rrnBack").checked && d.parts && d.parts.back ? d.parts.back : d.polygon;
+      pathOf(toCanvas(poly, s));
+      ctx.fill();
+    }
+    return;
+  }
+  ctx.font = `${Math.max(12, Math.round(canvas.width / 70))}px system-ui, sans-serif`;
+  for (const d of dets) {
+    if (!state.typeOn[d.type]) continue;
+    const poly = toCanvas(d.polygon, s);
+    const color = COLORS[d.type] || "#555";
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = color;
+    ctx.setLineDash(state.off.has(d.id) ? [lw * 3, lw * 2] : []);
+    pathOf(poly);
+    ctx.stroke();
+    if (!state.off.has(d.id)) {
+      ctx.globalAlpha = 0.15; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+    }
+    if (d.type === "RRN" && d.parts && d.parts.back) {
+      ctx.setLineDash([lw, lw]);
+      pathOf(toCanvas(d.parts.back, s));
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    const label = `${d.type} · ${d.source} · ${d.score.toFixed(2)}`;
+    const x = Math.min(...poly.map((p) => p[0])), y = Math.min(...poly.map((p) => p[1]));
+    const w = ctx.measureText(label).width + 8, h = parseInt(ctx.font, 10) + 6;
+    const ly = y - h >= 0 ? y - h : y;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, ly, w, h);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(label, x + 4, ly + h - 5);
+  }
+}
+
+function inside(pt, poly) {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+
+canvas.addEventListener("click", (e) => {
+  if (!state.data) return;
+  const rect = canvas.getBoundingClientRect();
+  const pt = [(e.clientX - rect.left) * (canvas.width / rect.width), (e.clientY - rect.top) * (canvas.height / rect.height)];
+  const s = pageScale(state.page);
+  const dets = state.data.result.detections.filter((d) => d.page === state.page && state.typeOn[d.type]);
+  for (let i = dets.length - 1; i >= 0; i--) {
+    if (inside(pt, toCanvas(dets[i].polygon, s))) {
+      const id = dets[i].id;
+      if (state.off.has(id)) state.off.delete(id); else state.off.add(id);
+      draw();
+      return;
+    }
+  }
+});
+
+$("btnOutline").addEventListener("click", () => setView("outline"));
+$("btnPaint").addEventListener("click", () => setView("paint"));
+function setView(v) { state.view = v; $("btnOutline").classList.toggle("on", v === "outline"); $("btnPaint").classList.toggle("on", v === "paint"); draw(); }
+const hold = (on) => () => { state.holding = on; draw(); };
+for (const [ev, on] of [["mousedown", true], ["mouseup", false], ["mouseleave", false], ["touchstart", true], ["touchend", false], ["touchcancel", false]]) {
+  $("btnOriginal").addEventListener(ev, hold(on));
+}
+$("showText").addEventListener("change", draw);
+$("rrnBack").addEventListener("change", draw);
+$("prev").addEventListener("click", () => { if (state.page > 1) { state.page--; draw(); } });
+$("next").addEventListener("click", () => { if (state.data && state.page < state.data.display.pages.length) { state.page++; draw(); } });
+// 데모 자동화용: URL 해시 #paint 면 칠한 결과 미리보기로 시작
+if (location.hash === "#paint") setView("paint");
+</script>
+</body>
+</html>
