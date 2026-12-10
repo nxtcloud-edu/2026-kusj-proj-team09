@@ -7,8 +7,8 @@
 
 import { getOrCreateClientId } from "./state.js";
 
-// 같은 도메인(Nginx 리버스 프록시) 환경에서 동작하도록 상대 경로 사용
-const API_BASE_URL = "/api/v1";
+// API 주소는 config.js(window.APP_CONFIG.API_BASE_URL)에서 읽는다. 설정이 없으면 같은 출처의 상대 경로를 쓴다.
+const API_BASE_URL = (window.APP_CONFIG && window.APP_CONFIG.API_BASE_URL) || "/api/v1";
 
 /**
  * 05. REST API 1.2 오류 코드별 사용자 안내 메시지 매핑

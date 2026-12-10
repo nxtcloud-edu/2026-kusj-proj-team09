@@ -65,3 +65,7 @@ aws amplify update-app --region us-east-1 --app-id dnll8yggcu2wb --name kusj-dl-
 ## 만든 리소스, 정리
 
 새로 만든 AWS 리소스는 없다. 배포 작업(job)이 3건 쌓였다(작업 번호 2~4). 앱 이름은 위 명령으로 되돌린다. 앱과 브랜치는 삭제 불가다.
+
+## API 프록시(rewrite) 시험 결과
+
+Amplify 200 rewrite(/api/<*> → API Gateway)를 시험했으나(GET, 4MB POST, 29초 응답 통과, 시험 뒤 원복) **채택하지 않았다.** 프론트가 rontend/config.js의 API Gateway 전체 주소를 직접 쓰기로 결정했기 때문이다(#102). 앱 customRules는 비어 있다.
