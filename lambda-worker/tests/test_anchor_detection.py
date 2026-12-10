@@ -185,3 +185,33 @@ def test_겹치지_않으면_모두_유지하고_RRN_parts는_보존된다():
     merged = merge_spans([rrn], [name])
     assert [s.type for s in merged] == ["RRN", "NAME"]
     assert merged[0].parts == {"back": (7, 14)}
+
+
+# --- #27 보완 규칙 ------------------------------------------------------------------
+
+
+def test_박스_끝_라벨_뒤_오른쪽_박스의_이름():
+    result, _ = found([
+        ("문의 주신 건의 담당자", rect(0, 0, 200, 20)),
+        ("박가상", rect(220, 0, 280, 20)),
+    ])
+    assert result == [("NAME", "박가상")]
+
+
+def test_박스_끝_라벨은_한글_이름만_받는다():
+    result, _ = found([
+        ("문의 주신 건의 담당자", rect(0, 0, 200, 20)),
+        ("변경 예정입니다", rect(220, 0, 380, 20)),
+    ])
+    assert result == []
+
+
+def test_단어_중간의_라벨은_박스_끝_라벨이_아니다():
+    result, _ = found([("공동주소", rect(0, 0, 100, 20)), ("가상시 가상구", rect(120, 0, 260, 20))])
+    assert result == []
+
+
+def test_새_NAME_앵커():
+    for label in ("담당자", "작성자", "신청인"):
+        result, _ = found([(f"{label}: 최가상", rect(0, 0, 200, 20))])
+        assert result == [("NAME", "최가상")]

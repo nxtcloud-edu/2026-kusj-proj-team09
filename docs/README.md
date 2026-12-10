@@ -17,6 +17,8 @@
 | [09. 테스트와 발표](./09-testing-and-demo.md) | 완료 기준, 테스트 데이터셋, 성능 측정, 발표 포인트 | 전원 |
 | [10. 해커톤 AWS 제한 사항](./10-hackathon-aws-constraints.md) | 제공 계정의 권한 제한, 기존 설계와 충돌하는 지점 | 인프라, 전원 |
 | [10. 해커톤 AWS 제한 사항](./10-hackathon-aws-constraints.md) | 사용 가능 서비스, 리전, 이름·역할 규칙, 제공하지 않는 권한 | 인프라, 백엔드 |
+| [11. Lambda 성능 측정](./11-lambda-benchmark.md) | Cold/Warm 처리 시간, 메모리, 스레드 튜닝, NFR-6 비교 | AI 워커, 인프라 |
+| [12. 탐지 정확도 측정](./12-detection-accuracy.md) | 합성 데이터셋 유형별 정밀도·재현율, 미탐·오탐 원인, 개선 전후 | AI 워커, 전원 |
 
 ## 처음 읽는 순서
 
