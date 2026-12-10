@@ -1,0 +1,6 @@
+onnxruntime
+tokenizers
+opencv-python-headless
+numpy
+rapidocr
+pymupdf

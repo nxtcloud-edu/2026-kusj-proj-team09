@@ -1,0 +1,9 @@
+# NER ONNX 변환 전용 의존성. lambda-worker/requirements.txt에는 넣지 않는다.
+# CPU 전용 PyTorch: pip install -r scripts/requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
+torch
+transformers
+onnx
+onnxscript
+onnxruntime
+tokenizers
+numpy
