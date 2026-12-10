@@ -37,6 +37,7 @@ class OcrWord:
     text: str
     score: float
     chars: list[CharBox]
+    polygon: Polygon | None = None  # 줄 전체 4점 박스(검출기 출력). 없으면 None
 
 
 def get_engine():
@@ -67,11 +68,13 @@ def run_ocr(image_bgr: np.ndarray, engine=None) -> list[OcrWord]:
     if result.txts is None or result.word_results is None:
         return []
     words: list[OcrWord] = []
-    for text, score, chars in zip(result.txts, result.scores, result.word_results):
+    boxes = result.boxes if result.boxes is not None else [None] * len(result.txts)
+    for text, score, chars, box in zip(result.txts, result.scores, result.word_results, boxes):
         char_boxes = [
-            CharBox(c, float(s), [[float(x), float(y)] for x, y in box]) for c, s, box in chars
+            CharBox(c, float(s), [[float(x), float(y)] for x, y in box_]) for c, s, box_ in chars
         ]
-        words.append(OcrWord(text=text, score=float(score), chars=char_boxes))
+        polygon = None if box is None else [[float(x), float(y)] for x, y in box]
+        words.append(OcrWord(text=text, score=float(score), chars=char_boxes, polygon=polygon))
     return words
 
 

@@ -31,3 +31,20 @@ py -3.10 -m venv .venv-export
 ```powershell
 .\.venv\Scripts\python scripts/smoke_ner_onnx.py
 ```
+
+### 얼굴 탐지 (YuNet)
+
+`face_detection_yunet_2023mar.onnx`(약 230KB, OpenCV Zoo)를 `lambda-worker/models/face/`에 받습니다. 모델이 없으면 얼굴 탐지는 `FileNotFoundError`를 내고, 관련 테스트는 skip됩니다.
+
+```powershell
+New-Item -ItemType Directory -Force lambda-worker/models/face | Out-Null
+Invoke-WebRequest -Uri "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" -OutFile lambda-worker/models/face/face_detection_yunet_2023mar.onnx
+```
+
+SHA-256: `8F2383E4DD3CFBB4553EA8718107FC0423210DC964F9F4280604804ED2552FA4`
+
+### NER 추론 시간 측정
+
+```powershell
+.\.venv\Scripts\python scripts/bench_ner.py
+```
