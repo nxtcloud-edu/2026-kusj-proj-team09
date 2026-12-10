@@ -12,20 +12,19 @@
     <div class="top-bar__inner">
       <h1 class="logo">자동 민감정보 마스킹</h1>
       <nav>
-        <!-- #45 작업 이력 화면으로 전환할 버튼 (현재는 안내 표시) -->
         <button type="button" id="btn-history" class="btn btn--ghost">작업 이력</button>
       </nav>
     </div>
   </header>
 
   <main class="container">
-    <!-- 오류 메시지 알림 영역 (API 오류 코드 및 브라우저 사전 검증 실패 시 표시) -->
+    <!-- 오류 메시지 알림 영역 -->
     <div id="error-banner" class="alert alert--error hidden" role="alert">
       <strong id="error-title">오류</strong>
       <p id="error-message"></p>
     </div>
 
-    <!-- 1. 면책 동의 섹션 (FR-8: 동의 전까지 업로드 기능 비활성화) -->
+    <!-- 1. 면책 동의 섹션 (FR-8) -->
     <section id="disclaimer-section" class="card disclaimer-card">
       <h2>서비스 이용 및 면책 동의</h2>
       <ul class="disclaimer-list">
@@ -51,7 +50,6 @@
         <span id="lock-badge" class="badge badge--warn">면책 동의 필요</span>
       </div>
 
-      <!-- 드래그 앤 드롭 및 파일 선택 영역 -->
       <div id="drop-zone" class="drop-zone" tabindex="0">
         <p class="drop-zone__title">파일을 이곳에 드래그 앤 드롭하거나 아래 버튼을 눌러 선택하세요</p>
         <p class="drop-zone__desc">지원 형식: PNG, JPEG (원본 최대 10MB) / PDF (최대 4MB, 10페이지 이하)</p>
@@ -61,7 +59,6 @@
         </button>
       </div>
 
-      <!-- 선택된 파일 및 분석용 사본 변환 결과 요약 표시 -->
       <div id="file-summary" class="file-summary hidden">
         <div class="file-summary__info">
           <strong id="selected-file-name">선택된 파일</strong>
@@ -70,10 +67,18 @@
         <button type="button" id="btn-clear-file" class="btn btn--ghost btn--sm">선택 해제</button>
       </div>
 
-      <!-- 기본 마스킹 유형 선택 영역 (FR-2) -->
+      <!-- 기본 마스킹 유형 선택 영역 (#43: 전체 선택/해제 포함) -->
       <div class="mask-options">
-        <h3>2. 기본 마스킹 유형 선택</h3>
-        <p class="text-muted">탐지 후 미리보기 화면에서 유형별·개별로 언제든 다시 켜고 끌 수 있습니다.</p>
+        <div class="mask-options__header">
+          <div>
+            <h3>2. 기본 마스킹 유형 선택</h3>
+            <p class="text-muted">탐지 후 결과 화면에서 서버 요청 없이 언제든 다시 켜고 끌 수 있습니다.</p>
+          </div>
+          <div class="btn-group">
+            <button type="button" id="btn-select-all-types" class="btn btn--ghost btn--sm">전체 선택</button>
+            <button type="button" id="btn-deselect-all-types" class="btn btn--ghost btn--sm">전체 해제</button>
+          </div>
+        </div>
 
         <!-- 주민등록번호 전용 옵션 (전체 vs 뒷자리만) -->
         <div class="rrn-option-box">
@@ -93,29 +98,70 @@
           </div>
         </div>
 
-        <!-- 나머지 개인정보 유형 체크박스 목록 (JS에서 동적 렌더링) -->
+        <!-- 나머지 개인정보 유형 체크박스 목록 (GET /mask-types 기반 렌더링) -->
         <div id="mask-type-grid" class="type-grid"></div>
       </div>
 
-      <!-- 탐지 시작 실행 버튼 -->
+      <!-- 실행 버튼 영역 -->
       <div class="submit-row">
+        <button type="button" id="btn-mock-preview" class="btn btn--ghost">
+          샘플 결과로 토글 테스트 (Mock)
+        </button>
         <button type="button" id="btn-start-detect" class="btn btn--primary btn--lg" disabled>
           개인정보 탐지 시작
         </button>
       </div>
     </section>
 
-    <!-- 3. 탐지 완료 결과 요약 섹션 (#43 미리보기 에디터 연결 전 확인용) -->
-    <section id="result-preview-placeholder" class="card hidden">
-      <div class="section-header">
-        <h2>탐지 요청 완료 (에디터 준비 상태)</h2>
-        <button type="button" id="btn-new-file" class="btn btn--secondary btn--sm">새 파일 올리기</button>
+    <!-- 3. 결과 화면: 미리보기 Canvas + 유형별·개별 토글 패널 (#43) -->
+    <section id="result-section" class="card result-card hidden">
+      <div class="editor-toolbar">
+        <div class="editor-toolbar__left">
+          <button type="button" id="btn-new-file" class="btn btn--secondary btn--sm">← 새 파일</button>
+          <span id="result-meta-badge" class="badge badge--ok">탐지 완료</span>
+        </div>
+        <div class="editor-toolbar__right">
+          <button type="button" id="btn-hold-original" class="btn btn--ghost btn--sm">
+            원본 보기 (누르고 있기)
+          </button>
+        </div>
       </div>
-      <div id="job-result-summary" class="result-summary-box"></div>
+
+      <div class="editor-layout">
+        <!-- 좌측: 미리보기 Canvas 영역 -->
+        <div class="canvas-stage">
+          <canvas id="preview-canvas" class="preview-canvas"></canvas>
+          <p class="canvas-hint text-muted">
+            초록 테두리(검정 채움): 마스킹 적용 · 주황 점선: 마스킹 해제 · <strong>박스 클릭 시 개별 켜기/끄기 가능</strong>
+          </p>
+        </div>
+
+        <!-- 우측: 유형별 토글 및 탐지 결과 개별 목록 패널 -->
+        <aside class="editor-sidebar">
+          <div class="sidebar-block">
+            <div class="sidebar-block__header">
+              <h3>유형별 토글 (즉시 반영)</h3>
+              <div class="btn-group">
+                <button type="button" id="btn-result-select-all" class="btn btn--ghost btn--sm">전체 선택</button>
+                <button type="button" id="btn-result-deselect-all" class="btn btn--ghost btn--sm">전체 해제</button>
+              </div>
+            </div>
+            <div id="result-type-list" class="result-type-list"></div>
+          </div>
+
+          <div class="sidebar-block">
+            <div class="sidebar-block__header">
+              <h3>탐지 결과 개별 선택</h3>
+              <span id="active-count-badge" class="text-muted"></span>
+            </div>
+            <div id="detection-item-list" class="detection-item-list"></div>
+          </div>
+        </aside>
+      </div>
     </section>
   </main>
 
-  <!-- 탐지 중 로딩 오버레이 (동기 API 응답 대기 시 표시) -->
+  <!-- 탐지 중 로딩 오버레이 -->
   <div id="loading-overlay" class="loading-overlay hidden" aria-live="polite">
     <div class="loading-box">
       <div class="spinner"></div>
@@ -124,7 +170,6 @@
     </div>
   </div>
 
-  <!-- ES Module 방식으로 분리된 스크립트 로드 -->
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>
