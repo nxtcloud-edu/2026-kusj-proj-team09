@@ -4,3 +4,5 @@ ruff
 pillow
 qrcode
 python-barcode
+# 테스트 PDF 생성과 독립 좌표 기준값 계산 전용. 워커 코드는 쓰지 않는다
+pymupdf

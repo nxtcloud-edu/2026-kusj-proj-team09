@@ -78,3 +78,17 @@ powershell -NoProfile -File infra/scripts/deploy-lambda.ps1 -ZipPath lambda-work
 - 로컬 Python 3.10 환경은 1.27을 설치할 수 없어 호환되는 최신 버전을 씁니다.
 
 빌드에는 pip 23 이상이 필요합니다(pip 22는 `--target` 설치에서 Requires-Python을 실행 중인 Python으로 검사함). 예: `-Python C:\...\Python312\python.exe`.
+
+### PDF 라이브러리 (pypdfium2)
+
+PDF 글자 좌표, 래스터(200 DPI), 암호·쪽수 검사는 pypdfium2(pdfium, Apache-2.0/BSD)로 합니다. 예전에 쓰던 PyMuPDF는 Lambda zip 압축 해제 한도(250MB)를 넘겨(#25: PyMuPDF 포함 298.2MiB) 뺐습니다. PyMuPDF는 `requirements-dev.txt`에만 남아 테스트용 PDF를 만들고 좌표 기준값을 독립적으로 계산하는 데 씁니다(워커 코드와 배포 패키지에는 없음).
+
+좌표 검증은 `tests/test_pdf_coords.py`가 PDF.js(`getTextContent` + `viewport.transform`)와 비교합니다. node가 있으면 아래로 준비합니다.
+
+```powershell
+npm ci --prefix lambda-worker/tests/pdfjs_check
+```
+
+### opencv-python-headless 버전
+
+`opencv-python-headless==4.10.0.84`로 고정합니다. 5.x는 압축 해제 크기가 약 10MiB 더 커서(5.1.0: `cv2` 36.4 + libs 45.7MiB, 4.10: 39.0 + 33.2MiB) 패키지가 250MB를 넘습니다(252.1MiB). 4.10에도 `FaceDetectorYN`, `barcode_BarcodeDetector`가 있고 전체 테스트가 같게 통과합니다.

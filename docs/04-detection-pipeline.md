@@ -9,7 +9,7 @@ flowchart TD
     IN[분석용 파일] --> T{파일 유형}
     T -- 이미지 --> IMG[이미지 처리]
     T -- PDF --> P[페이지별 텍스트 길이 검사]
-    P -- 20자 이상 --> EL[전자 페이지<br/>rawdict 글자 좌표]
+    P -- 20자 이상 --> EL[전자 페이지<br/>pdfium 글자 좌표]
     P -- 20자 미만 --> SC[스캔 페이지<br/>200 DPI 래스터화]
     SC --> IMG
     IMG --> OCR[RapidOCR 글자 박스]
@@ -27,20 +27,22 @@ flowchart TD
 
 | 구분 | 판별 기준 | 좌표 얻는 방법 |
 | :--- | :--- | :--- |
-| 전자 페이지 | `page.get_text("text").strip()` 길이 20자 이상 | `page.get_text("rawdict")`의 글자별 좌표 |
+| 전자 페이지 | 보이는 영역의 페이지 텍스트(`strip`) 길이 20자 이상 | pypdfium2(pdfium) 텍스트 페이지의 글자별 좌표(`get_charbox(loose=True)`, `FPDFText_GetCharOrigin`) |
 | 스캔 페이지 | 20자 미만 | 200 DPI로 래스터화해 이미지 처리 후, 픽셀 좌표를 PDF 포인트로 변환 (`× 72 / 200`) |
 
 `pipeline_mode`는 전 페이지가 전자면 `ELECTRONIC_PDF`, 전부 스캔이면 `SCANNED_PDF`, 섞여 있으면 `HYBRID_PDF`, 이미지 파일이면 `IMAGE`입니다.
 
 ### 좌표 일치 주의
 
-브라우저는 PDF.js로 페이지를 렌더링하므로 PyMuPDF 좌표와 PDF.js 화면이 정확히 겹쳐야 합니다. 다음 경우를 1주차 프로토타입에서 검증합니다.
+브라우저는 PDF.js로 페이지를 렌더링하므로 서버(pypdfium2) 좌표와 PDF.js 화면이 정확히 겹쳐야 합니다. 다음 경우를 테스트(`lambda-worker/tests/test_pdf_coords.py`, PDF.js `getTextContent` + `viewport.transform` 비교)로 검증합니다. 허용 오차는 1pt입니다.
 
 - 페이지 회전(`/Rotate` 90, 180, 270)
 - `CropBox`와 `MediaBox`가 다른 페이지
 - 원점이 (0, 0)이 아닌 페이지
 
-반환 좌표는 **회전이 적용된 화면 기준, 좌상단 원점, PDF 포인트**로 통일합니다. PyMuPDF에서는 `page.rotation_matrix`로 변환합니다.
+반환 좌표는 **회전이 적용된 화면 기준, 좌상단 원점, PDF 포인트**로 통일합니다. pdfium 글자 좌표는 회전 전 PDF 사용자 공간(좌하단 원점)이라, 보이는 영역(CropBox와 MediaBox의 교집합, PDF.js와 같음)과 `/Rotate`로 화면 좌표로 바꿉니다(`pdf_coords.PageTransform`). 페이지 밖으로 일부 나간 글자는 좌표를 페이지 경계로 자르고, 완전히 밖에 있는 글자는 버립니다.
+
+PDF 라이브러리는 PyMuPDF 대신 pypdfium2를 씁니다. Lambda zip 압축 해제 한도(250MB) 때문입니다(#25: PyMuPDF 포함 298.2MiB, pypdfium2 포함 약 240MiB).
 
 PDF를 열기 전에 다음을 검사합니다.
 

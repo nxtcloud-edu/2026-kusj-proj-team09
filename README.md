@@ -100,7 +100,7 @@ flowchart LR
 | :--- | :--- |
 | 프론트엔드 | HTML, CSS, JavaScript, Canvas, PDF.js, pdf-lib |
 | 백엔드 | Python, FastAPI, MySQL 8, boto3 |
-| AI 워커 | RapidOCR (PP-OCRv5 한국어), KoELECTRA NER (INT8 ONNX), YuNet, OpenCV, PyMuPDF, ONNX Runtime |
+| AI 워커 | RapidOCR (PP-OCRv5 한국어), KoELECTRA NER (INT8 ONNX), YuNet, OpenCV, pypdfium2, ONNX Runtime |
 | 인프라 | AWS Amplify, API Gateway (HTTP API), EC2, Lambda (ARM64 zip), S3, RDS, Nginx. 리전 `us-east-1` ([10](./docs/10-hackathon-aws-constraints.md)) |
 
 ## 7. 설계 문서

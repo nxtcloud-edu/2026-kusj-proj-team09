@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-import pymupdf
+import pymupdf  # 테스트 PDF 생성과 독립 좌표 기준값 계산용(배포 패키지에는 없음)
+import pypdfium2 as pdfium
 import pytest
 from face_detector import MODEL_NAME
 from make_test_pdfs import build_cases
@@ -22,6 +23,16 @@ needs_models = pytest.mark.skipif(
 @pytest.fixture(autouse=True)
 def _model_dir(monkeypatch):
     monkeypatch.setenv("MODEL_DIR", str(MODELS))
+
+
+def _render(data: bytes):
+    doc = pdfium.PdfDocument(data)
+    page = doc[0]
+    try:
+        return render_page(page)
+    finally:
+        page.close()
+        doc.close()
 
 
 def _code(data: bytes) -> str:
@@ -50,8 +61,11 @@ def test_오류_코드_4종():
 
 
 def test_10쪽은_허용():
-    with open_pdf(_pdf(10)) as doc:
-        assert doc.page_count == 10
+    doc = open_pdf(_pdf(10))
+    try:
+        assert len(doc) == 10
+    finally:
+        doc.close()
 
 
 def test_오류_메시지에_파일_내용이_없다():
@@ -61,8 +75,7 @@ def test_오류_메시지에_파일_내용이_없다():
 
 
 def test_래스터는_200DPI_회전_반영():
-    with pymupdf.open(stream=CASES["rotate_90"], filetype="pdf") as doc:
-        img = render_page(doc[0])
+    img = _render(CASES["rotate_90"])
     assert abs(img.shape[1] - 842 * 200 / 72) <= 2 and abs(img.shape[0] - 595 * 200 / 72) <= 2
 
 
@@ -126,8 +139,7 @@ def test_스캔_페이지_좌표는_200DPI_래스터_결과에_72_200을_곱한_
     data = (DATASET / "04_scanned_doc.pdf").read_bytes()
     result = detect_pdf(data)
     assert result["pipeline_mode"] == "SCANNED_PDF"
-    with pymupdf.open(stream=data, filetype="pdf") as doc:
-        raster = render_page(doc[0])
+    raster = _render(data)
     direct = detect_image(raster)
     assert len(direct["detections"]) == len(result["detections"]) >= 3
     k = 72 / 200

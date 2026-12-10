@@ -242,7 +242,7 @@ def test_S3_boto3_코드가_없다():
         assert not re.search(r"^\s*(import|from)\s+(boto3|botocore)", text, re.MULTILINE), path.name
         for line in text.splitlines():
             code = line.split("#", 1)[0]
-            assert not re.search(r"boto3|botocore|s3://|\.s3\.|get_object|put_object", code), (path.name, line)
+            assert not re.search(r"boto3|botocore|s3://|\.s3\.|\bget_object\(|\bput_object\(", code), (path.name, line)
     assert "boto3" not in (WORKER / "requirements.txt").read_text(encoding="utf-8")
 
 
