@@ -92,3 +92,5 @@ npm ci --prefix lambda-worker/tests/pdfjs_check
 ### opencv-python-headless 버전
 
 `opencv-python-headless==4.10.0.84`로 고정합니다. 5.x는 압축 해제 크기가 약 10MiB 더 커서(5.1.0: `cv2` 36.4 + libs 45.7MiB, 4.10: 39.0 + 33.2MiB) 패키지가 250MB를 넘습니다(252.1MiB). 4.10에도 `FaceDetectorYN`, `barcode_BarcodeDetector`가 있고 전체 테스트가 같게 통과합니다.
+
+탐지 결과를 화면으로 확인하는 로컬 데모는 [scripts/detect_demo/README.md](../scripts/detect_demo/README.md)를 봅니다.

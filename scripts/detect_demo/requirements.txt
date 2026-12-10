@@ -1,0 +1,6 @@
+# 탐지 데모(#104) 전용. lambda-worker 배포 패키지와 무관하다.
+# --local 모드에는 lambda-worker/requirements.txt도 함께 설치한다.
+pillow
+pypdfium2
+# [crt]: `aws login` 자격 증명(login provider)을 읽는 데 필요
+boto3[crt]
