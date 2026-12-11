@@ -21,6 +21,11 @@ import {
   renderPreviewCanvas,
 } from "./mask-controller.js";
 import { exportAndDownloadMaskedResult } from "./mask-exporter.js";
+import {
+  loadAndRenderJobHistory,
+  resetStorageUi,
+  saveMaskedResultFor24Hours,
+} from "./storage-history.js";
 
 // DOM 요소 참조 모음
 const els = {
@@ -69,11 +74,23 @@ const els = {
   activeCountBadge: document.getElementById("active-count-badge"),
 
   btnHistory: document.getElementById("btn-history"),
+
+  btnSaveResult: document.getElementById("btn-save-result"),
+  storageStatusBar: document.getElementById("storage-status-bar"),
+  storageStatusText: document.getElementById("storage-status-text"),
+  storageProgressFill: document.getElementById("storage-progress-fill"),
+
+  historySection: document.getElementById("history-section"),
+  btnCloseHistory: document.getElementById("btn-close-history"),
+  btnRefreshHistory: document.getElementById("btn-refresh-history"),
+  historyCountBadge: document.getElementById("history-count-badge"),
+  historyList: document.getElementById("history-list"),
 };
 
 let preparedPayload = null;
 let isHoldingOriginal = false;
 let typeLabelMap = {};
+let previousViewBeforeHistory = "upload";
 
 function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -334,9 +351,11 @@ async function refreshResultView() {
 }
 
 async function openResultScreen(badgeText) {
+  els.historySection.classList.add("hidden");
   els.uploadSection.classList.add("hidden");
   els.resultSection.classList.remove("hidden");
   els.resultMetaBadge.textContent = badgeText;
+  resetStorageUi(els);
   await refreshResultView();
 }
 
@@ -578,8 +597,36 @@ async function init() {
     els.uploadSection.classList.remove("hidden");
   });
 
-  els.btnHistory.addEventListener("click", () => {
-    showError("INFO", "작업 이력 화면은 다음 이슈(#47)에서 연결됩니다.");
+  // 24시간 결과 보관 업로드 (#53: 기본 보관 안 함, 버튼 클릭 시에만 Presigned POST 업로드)
+  els.btnSaveResult?.addEventListener("click", () => {
+    saveMaskedResultFor24Hours(appState, els, showError);
+  });
+
+  // 작업 이력 화면 열기 / 새로고침 / 닫기 (#48)
+  const openHistoryScreen = async () => {
+    if (!els.historySection.classList.contains("hidden")) {
+      await loadAndRenderJobHistory(els, { showError, clearError });
+      return;
+    }
+    previousViewBeforeHistory = els.resultSection.classList.contains("hidden") ? "upload" : "result";
+    els.uploadSection.classList.add("hidden");
+    els.resultSection.classList.add("hidden");
+    els.historySection.classList.remove("hidden");
+    await loadAndRenderJobHistory(els, { showError, clearError });
+  };
+
+  els.btnHistory?.addEventListener("click", openHistoryScreen);
+  els.btnRefreshHistory?.addEventListener("click", () => {
+    loadAndRenderJobHistory(els, { showError, clearError });
+  });
+  els.btnCloseHistory?.addEventListener("click", () => {
+    clearError();
+    els.historySection.classList.add("hidden");
+    if (previousViewBeforeHistory === "result" && appState.job) {
+      els.resultSection.classList.remove("hidden");
+    } else {
+      els.uploadSection.classList.remove("hidden");
+    }
   });
 
   window.addEventListener("beforeunload", (e) => {
