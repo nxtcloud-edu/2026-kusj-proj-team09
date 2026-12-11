@@ -1,7 +1,7 @@
 """
 job_history.py
 - 이슈 #33(작업 이력과 보관 결과 다운로드 URL API) 및 #34(DELETE /jobs/{id} 결과물 즉시 삭제 API) 구현 모듈
-- 05-api.md 3.4, 3.7, 3.8절 계약을 준수하며 원본 파일명을 저장하거나 반환하지 않습니다.
+- 05-api.md 3.4, 3.7, 3.8절 및 07-database.md MySQL 8 스키마(result_saved_at)를 준수합니다.
 """
 
 from datetime import datetime, timezone
@@ -30,8 +30,8 @@ SELECT
     pipeline_mode,
     page_count,
     detected_count,
-    result_saved,
     s3_object_key,
+    result_saved_at,
     created_at,
     expires_at,
     deleted_at
@@ -51,8 +51,8 @@ SELECT
     pipeline_mode,
     page_count,
     detected_count,
-    result_saved,
     s3_object_key,
+    result_saved_at,
     created_at,
     expires_at,
     deleted_at
@@ -102,19 +102,16 @@ def require_valid_client_id(request: Request) -> str:
 
 
 def _normalize_utc(dt: datetime) -> datetime:
-    """naive/aware datetime을 모두 UTC aware datetime으로 정규화합니다."""
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
 
 
 def _format_utc_iso(dt: datetime) -> str:
-    """UTC datetime을 ISO 8601 UTC 문자열(YYYY-MM-DDTHH:MM:SSZ)로 변환합니다."""
     return _normalize_utc(dt).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _parse_datetime_utc(value: Any) -> datetime:
-    """DB datetime 또는 ISO 문자열을 UTC datetime으로 파싱합니다."""
     if isinstance(value, datetime):
         return _normalize_utc(value)
     if isinstance(value, str):
@@ -125,8 +122,14 @@ def _parse_datetime_utc(value: Any) -> datetime:
     raise ValueError("지원하지 않는 시각 형식입니다.")
 
 
+def _is_result_saved(row: dict[str, Any]) -> bool:
+    """MySQL 스키마의 result_saved_at과 메모리 테스트의 result_saved 필드를 모두 지원합니다."""
+    if row.get("result_saved_at") is not None:
+        return True
+    return bool(row.get("result_saved"))
+
+
 def _is_job_expired_or_deleted(row: dict[str, Any], now_utc: datetime) -> bool:
-    """작업 상태가 DELETED/EXPIRED이거나 expires_at이 지났는지 판별합니다."""
     status = str(row.get("status") or "").upper()
     if status in {"DELETED", "EXPIRED"} or row.get("deleted_at") is not None:
         return True
@@ -137,7 +140,6 @@ def _is_job_expired_or_deleted(row: dict[str, Any], now_utc: datetime) -> bool:
 
 
 def _resolve_download_extension(row: dict[str, Any]) -> str:
-    """보관된 S3 객체 키 또는 file_type에서 안전한 다운로드 확장자를 결정합니다."""
     s3_key = str(row.get("s3_object_key") or "").strip()
     if s3_key:
         _, ext = posixpath.splitext(s3_key)
@@ -149,13 +151,11 @@ def _resolve_download_extension(row: dict[str, Any]) -> str:
 
 
 def _get_s3_client():
-    """S3 Presigned GET 및 객체 삭제용 boto3 S3 클라이언트를 생성합니다."""
     region = os.getenv("AWS_REGION", "us-east-1")
     return boto3.client("s3", region_name=region)
 
 
 def _db_list_jobs(client_id: str, limit: int) -> list[dict[str, Any]]:
-    """RDS에서 해당 client_id의 비삭제 작업 이력을 최신순으로 조회합니다."""
     if getattr(db, "pool", None) is None:
         return []
     gen = db.get_db()
@@ -176,7 +176,6 @@ def _db_list_jobs(client_id: str, limit: int) -> list[dict[str, Any]]:
 
 
 def _db_get_job(job_id: str) -> Optional[dict[str, Any]]:
-    """RDS에서 job_id로 단건 작업 메타데이터를 조회합니다."""
     if getattr(db, "pool", None) is None:
         return None
     gen = db.get_db()
@@ -199,7 +198,6 @@ def _db_get_job(job_id: str) -> Optional[dict[str, Any]]:
 
 
 def _db_mark_deleted(job_id: str, client_id: str) -> None:
-    """RDS에서 작업 상태를 DELETED로 바꾸고 deleted_at을 기록합니다."""
     if getattr(db, "pool", None) is None:
         return
     gen = db.get_db()
@@ -222,11 +220,6 @@ def _delete_s3_result_objects(
     job_id: str,
     s3_object_key: Optional[str],
 ) -> None:
-    """
-    S3에 보관된 결과물(results/{job_id}.*)을 즉시 삭제합니다 (이슈 #34).
-    - s3_object_key가 기록된 경우 해당 키를 삭제하고,
-    - 동일 prefix(results/{job_id}.) 객체가 남아 있으면 함께 제거합니다.
-    """
     if not bucket:
         return
 
@@ -250,11 +243,6 @@ def list_jobs(
     limit: int = Query(default=DEFAULT_HISTORY_LIMIT, ge=1, le=MAX_HISTORY_LIMIT),
     client_id: str = Depends(require_valid_client_id),
 ):
-    """
-    GET /api/v1/jobs (05-api.md 3.4절, 이슈 #33)
-    - 요청자의 X-Client-Id와 일치하는 작업만 조회 (삭제된 작업 제외)
-    - limit 기본 20, 최대 50 제한 및 result_saved 포함
-    """
     effective_limit = max(1, min(int(limit), MAX_HISTORY_LIMIT))
     now_utc = datetime.now(timezone.utc)
     rows = _db_list_jobs(client_id=client_id, limit=effective_limit)
@@ -277,7 +265,7 @@ def list_jobs(
                 "pipeline_mode": row.get("pipeline_mode"),
                 "page_count": int(row.get("page_count") or 1),
                 "detected_count": int(row.get("detected_count") or 0),
-                "result_saved": bool(row.get("result_saved")),
+                "result_saved": _is_result_saved(row),
                 "created_at": _format_utc_iso(created_dt),
                 "expires_at": _format_utc_iso(expires_dt),
                 "is_expired": is_expired,
@@ -292,17 +280,9 @@ def get_job_result_download_url(
     job_id: str,
     client_id: str = Depends(require_valid_client_id),
 ):
-    """
-    GET /api/v1/jobs/{job_id}/result (05-api.md 3.7절, 이슈 #33)
-    - client_id 불일치 또는 미존재: 404 JOB_NOT_FOUND
-    - 만료 또는 삭제된 작업: 410 JOB_EXPIRED
-    - 보관되지 않은 작업: 404 RESULT_NOT_FOUND
-    - 보관된 경우: 5분 유효시간, attachment filename="masked_{job_id 앞 8자리}.{ext}" Presigned GET 발급
-    """
     normalized_job_id = str(job_id).strip().lower()
     row = _db_get_job(normalized_job_id)
 
-    # 다른 사용자의 작업이 존재하는지 여부를 노출하지 않도록 불일치 시 404 반환
     if row is None or str(row.get("client_id") or "").lower() != client_id:
         raise HistoryApiError(
             404,
@@ -319,7 +299,7 @@ def get_job_result_download_url(
         )
 
     s3_object_key = str(row.get("s3_object_key") or "").strip()
-    if not bool(row.get("result_saved")) or not s3_object_key:
+    if not _is_result_saved(row) or not s3_object_key:
         raise HistoryApiError(
             404,
             "RESULT_NOT_FOUND",
@@ -327,7 +307,6 @@ def get_job_result_download_url(
         )
 
     ext = _resolve_download_extension(row)
-    # 원본 파일명을 절대 사용하지 않고 job_id 앞 8자리만 사용 (05-api.md 1절, #33 완료 조건)
     safe_filename = f"masked_{normalized_job_id[:8]}.{ext}"
 
     bucket = os.getenv("S3_BUCKET", "").strip()
@@ -362,13 +341,6 @@ def delete_job_and_result(
     job_id: str,
     client_id: str = Depends(require_valid_client_id),
 ):
-    """
-    DELETE /api/v1/jobs/{job_id} (05-api.md 3.8절, 이슈 #34)
-    - client_id 불일치 또는 미존재: 404 JOB_NOT_FOUND
-    - 이미 삭제되었거나 만료된 작업: 410 JOB_EXPIRED
-    - 보관된 결과물이 있으면 S3(results/{job_id}.*)에서 즉시 삭제 후 RDS status=DELETED, deleted_at 기록
-    - 204 No Content 응답
-    """
     normalized_job_id = str(job_id).strip().lower()
     row = _db_get_job(normalized_job_id)
 
@@ -388,7 +360,7 @@ def delete_job_and_result(
         )
 
     s3_object_key = str(row.get("s3_object_key") or "").strip() or None
-    if bool(row.get("result_saved")) or s3_object_key:
+    if _is_result_saved(row) or s3_object_key:
         bucket = os.getenv("S3_BUCKET", "").strip()
         if bucket:
             s3_client = _get_s3_client()

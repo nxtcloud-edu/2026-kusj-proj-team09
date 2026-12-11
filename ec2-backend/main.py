@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from db import init_pool, close_pool, check_db_connection
 from job_history import HistoryApiError, router as history_router
+from result_storage import ResultStorageError, router as result_storage_router
 
 load_dotenv()
 
@@ -59,6 +60,16 @@ async def history_error_handler(request: Request, exc: HistoryApiError):
 
 
 app.include_router(history_router)
+
+@app.exception_handler(ResultStorageError)
+async def result_storage_error_handler(request: Request, exc: ResultStorageError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.code, "message": exc.message}},
+    )
+
+
+app.include_router(result_storage_router)
 
 
 @app.get("/health")
