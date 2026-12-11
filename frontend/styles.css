@@ -706,3 +706,54 @@ body {
   background: #e2e8f0;
   color: #475569;
 }
+
+/* === #45 반자동 보정 & #46 수동 보정 도구 바 및 터치 대응 스타일 === */
+.edit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.edit-tool-group,
+.edit-history-group,
+.brush-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn--tool {
+  background: #fff;
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.btn--tool.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.brush-control input[type="range"] {
+  width: 110px;
+  cursor: pointer;
+}
+
+.preview-canvas {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.preview-canvas.tool-rect,
+.preview-canvas.tool-brush {
+  cursor: crosshair;
+}
