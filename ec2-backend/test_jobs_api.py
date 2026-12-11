@@ -6,15 +6,21 @@ test_jobs_api.py
 import io
 import logging
 import os
+from pathlib import Path
 import struct
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import zlib
 
+# 레포지토리 루트에서 pytest ec2-backend -q 실행 시에도 ec2-backend 모듈을 찾도록 경로 추가
+BACKEND_DIR = Path(__file__).resolve().parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
 from fastapi.testclient import TestClient
 
-import db
 from logging_config import AUDIT_LOGGER_NAME
 import main
 
