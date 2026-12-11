@@ -6,11 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from db import init_pool, close_pool, check_db_connection
+from job_history import HistoryApiError, router as history_router
 
 load_dotenv()
 
 # 환경 변수 기반 설정 (W2~W3 연동용)
-AWS_REGION = os.getenv("AWS_REGION", "ap-northeast-2")
+AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 S3_BUCKET = os.getenv("S3_BUCKET", "")
 LAMBDA_FUNCTION_NAME = os.getenv("LAMBDA_FUNCTION_NAME", "")
 
@@ -47,6 +48,17 @@ async def app_error_handler(request: Request, exc: AppError):
         status_code=exc.status_code,
         content={"error": {"code": exc.code, "message": exc.message}},
     )
+
+
+@app.exception_handler(HistoryApiError)
+async def history_error_handler(request: Request, exc: HistoryApiError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.code, "message": exc.message}},
+    )
+
+
+app.include_router(history_router)
 
 
 @app.get("/health")
