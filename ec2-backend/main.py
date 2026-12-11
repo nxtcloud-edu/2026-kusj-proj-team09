@@ -10,7 +10,7 @@ from db import init_pool, close_pool, check_db_connection
 load_dotenv()
 
 # 환경 변수 기반 설정 (W2~W3 연동용)
-AWS_REGION = os.getenv("AWS_REGION", "ap-northeast-2")
+AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 S3_BUCKET = os.getenv("S3_BUCKET", "")
 LAMBDA_FUNCTION_NAME = os.getenv("LAMBDA_FUNCTION_NAME", "")
 
