@@ -10,7 +10,7 @@ import re
 import struct
 from fastapi import Request
 from starlette.datastructures import FormData, UploadFile
-from starlette.exceptions import HTTPException
+from python_multipart.exceptions import MultipartParseError
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser, parse_options_header
 
 # 최대 허용 분석용 파일 크기: 4MB (이미지 분석용 사본 및 PDF 공통)
@@ -107,8 +107,7 @@ def _parse_jpeg_dimensions(data: bytes) -> tuple[int, int]:
 
         idx += seg_len
 
-    # 최소 헤더만 있는 테스트 JPEG 바이트의 경우 기본 해상도 반환
-    return 1240, 1754
+    raise FileValidationError(422, "CORRUPTED_FILE", "JPEG 프레임 헤더가 누락되었습니다.")
 
 
 def _inspect_pdf_bytes(data: bytes) -> int:
@@ -160,8 +159,8 @@ async def _parse_upload_form(request: Request) -> FormData:
         return FormData()
     try:
         return await parser.parse()
-    except MultiPartException as exc:
-        raise HTTPException(status_code=400, detail=exc.message) from exc
+    except (MultiPartException, MultipartParseError):
+        raise FileValidationError(400, "CORRUPTED_FILE", "잘못된 업로드 요청입니다.") from None
 
 
 async def read_and_validate_upload(request: Request) -> ValidatedUpload:

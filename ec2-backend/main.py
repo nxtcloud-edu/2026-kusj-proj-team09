@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import os
+import re
 import uuid
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,7 @@ from lambda_client import LambdaWorkerError, invoke_detect_worker
 from logging_config import (
     log_audit_event,
     reset_audit_context,
+    set_audit_endpoint,
     set_audit_error_code,
     set_audit_job_id,
     setup_sanitized_logging,
@@ -44,23 +46,39 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Masking API", lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+def cors_origins() -> list[str]:
+    configured = os.getenv("CORS_ALLOW_ORIGINS", "").strip()
+    origins = [value.strip() for value in configured.split(",")] if configured else [
+        "https://main.dnll8yggcu2wb.amplifyapp.com"
+    ]
+    if any(not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", origin) for origin in origins):
+        raise ValueError("CORS_ALLOW_ORIGINS requires exact HTTPS origins")
+    return origins
 
 
 # 무민감 감사 로깅 미들웨어: 시각, job_id, 엔드포인트, 상태 코드, 오류 코드만 기록 (#35)
 @app.middleware("http")
 async def sanitized_audit_middleware(request: Request, call_next):
-    endpoint = f"{request.method} {request.url.path}"
-    reset_audit_context(endpoint=endpoint)
-    response = await call_next(request)
+    reset_audit_context()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        return await unhandled_exception_handler(request, exc)
+    route = request.scope.get("route")
+    # Only framework route templates are safe to record. Paths may contain private input.
+    method = request.method if request.method in {"GET", "POST", "DELETE", "OPTIONS", "HEAD"} else "OTHER"
+    set_audit_endpoint(f"{method} {getattr(route, 'path', '-')}")
     log_audit_event(status_code=response.status_code)
     return response
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins(),
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "X-Client-Id"],
+)
 
 
 # 오류 응답 공통 형식: {"error": {"code": ..., "message": ...}}
