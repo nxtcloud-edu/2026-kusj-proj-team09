@@ -33,8 +33,8 @@
       <h2>서비스 이용 및 면책 동의</h2>
       <ul class="disclaimer-list">
         <li>AI 자동 탐지는 문서 화질이나 형식에 따라 일부 개인정보를 놓칠 수 있으며, <strong>최종 확인 및 배포 책임은 사용자에게 있습니다.</strong></li>
-        <li>원본 파일과 마스킹 결과물은 서버에 저장되지 않으며, <strong>모든 이미지·PDF 합성은 사용자의 브라우저 메모리에서만 처리</strong>됩니다.</li>
-        <li>분석을 위해 전송되는 이미지는 위치(GPS) 등 EXIF 메타데이터가 제거되고 용량이 축소된 사본만 사용됩니다.</li>
+        <li>탐지를 위해 이미지는 EXIF를 제거한 사본을, PDF는 원본을 서버로 전송합니다. 서버는 분석 후 원본과 사본을 보관하지 않습니다.</li>
+        <li><strong>브라우저에서 결과물을 합성합니다.</strong> 24시간 보관을 선택하면 마스킹한 결과물만 업로드합니다.</li>
       </ul>
       <div class="disclaimer-actions">
         <label class="checkbox-label">
@@ -195,8 +195,12 @@
         </div>
 
         <!-- 우측: 유형별 토글 및 탐지 결과 개별 목록 패널 -->
-        <aside class="editor-sidebar">
-          <div class="sidebar-block">
+        <aside class="editor-sidebar" data-panel="types">
+          <div class="panel-switch" aria-label="편집 패널 선택" role="group">
+            <button class="btn" data-panel="types" aria-controls="type-panel" aria-pressed="true">유형 토글</button>
+            <button class="btn" data-panel="items" aria-controls="item-panel" aria-pressed="false">후보 목록</button>
+          </div>
+          <div class="sidebar-block" id="type-panel">
             <div class="sidebar-block__header">
               <h3>유형별 토글 (즉시 반영)</h3>
               <div class="btn-group">
@@ -207,7 +211,7 @@
             <div id="result-type-list" class="result-type-list"></div>
           </div>
 
-          <div class="sidebar-block">
+          <div class="sidebar-block" id="item-panel">
             <div class="sidebar-block__header">
               <h3>탐지 결과 개별 선택</h3>
               <span id="active-count-badge" class="text-muted"></span>

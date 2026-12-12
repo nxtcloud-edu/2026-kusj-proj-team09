@@ -1,0 +1,290 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { dirname, resolve, extname, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { PDFDocument, PDFName } from "pdf-lib";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "../..");
+const frontend = resolve(root, "frontend");
+const dataset = resolve(root, "tests/dataset/files");
+const libs = {
+  "/vendor/pdf.min.js": "pdfjs-dist/build/pdf.min.js",
+  "/vendor/pdf.worker.min.js": "pdfjs-dist/build/pdf.worker.min.js",
+  "/vendor/pdf-lib.min.js": "pdf-lib/dist/pdf-lib.min.js",
+};
+let objectBytes;
+const server = createServer(async (req, res) => {
+  try {
+    const path = new URL(req.url, "http://localhost").pathname;
+    if (path === "/slides") {
+      res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});
+      return res.end(await readFile(resolve(root,"docs/qa/presentation.html")));
+    }
+    if (path === "/object" && objectBytes) {
+      res.writeHead(200,{"Content-Type":"image/jpeg","Content-Disposition":"attachment; filename=masked_ab12cd34.jpg"});
+      return res.end(objectBytes);
+    }
+    const file = resolve(frontend, "." + (path === "/" ? "/index.html" : path));
+    assert.ok(file.startsWith(frontend + sep));
+    let body = await readFile(libs[path] ? resolve(here, "node_modules", libs[path]) : file);
+    if (path === "/config.js") body = "window.APP_CONFIG={API_BASE_URL:'/api/v1'}";
+    if (path === "/" || path === "/js/mask-controller.js") {
+      body = body.toString().replaceAll("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/", "/vendor/")
+        .replaceAll("https://unpkg.com/pdf-lib@1.17.1/dist/", "/vendor/");
+    }
+    res.setHeader("Content-Type", { ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8" }[extname(file)] || "application/octet-stream");
+    res.end(body);
+  } catch { res.writeHead(404).end(); }
+});
+await new Promise(done => server.listen(0, "127.0.0.1", done));
+const origin = "http://127.0.0.1:" + server.address().port;
+const box = (x,y,w,h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+const id = "ab12cd34-0000-4000-8000-000000000001";
+const expiry = new Date(Date.now() + 86400000).toISOString();
+const types = [
+  {code:"PHONE",label:"전화번호",default_selected:true},
+  {code:"RRN",label:"주민등록번호",default_selected:true}
+];
+
+async function download(page) {
+  const event = page.waitForEvent("download");
+  await page.click("#btn-download-masked");
+  const result = await event;
+  return { name: result.suggestedFilename(), data: await readFile(await result.path()) };
+}
+async function imagePixels(page, bytes) {
+  return page.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)]));
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap,0,0);
+    const channel = (x,y) => ctx.getImageData(x,y,1,1).data[0];
+    return [bitmap.width,bitmap.height,channel(70,80),channel(300,400),channel(400,400)];
+  }, Array.from(bytes));
+}
+async function scenario(browser, viewport) {
+  const mobile = viewport.width < 768;
+  const context = await browser.newContext({viewport, hasTouch:mobile, serviceWorkers:"block"});
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const faults = [];
+  page.on("pageerror", () => faults.push("pageerror"));
+  let pdf = false, large = false, posts = 0, saved = false, deleted = false, savedBytes;
+  const history = () => ({job_id:id,status:"COMPLETED",result_saved:saved,expires_at:expiry,page_count:1});
+  await context.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (url.origin !== origin) { faults.push("external request"); return route.abort(); }
+    if (!path.startsWith("/api/") && path !== "/object") return route.continue();
+    if (path !== "/object") assert.ok(req.headers()["x-client-id"]);
+    const json = data => route.fulfill({json:data});
+    if (path.endsWith("/mask-types")) return json({mask_types:types});
+    if (path.endsWith("/jobs") && req.method() === "POST") {
+      posts++;
+      const form = await new Response(req.postDataBuffer(), {headers:{"content-type":req.headers()["content-type"]}}).formData();
+      const file = form.get("file");
+      assert.equal(file.name, "upload");
+      if (!pdf) assert.ok(!Buffer.from(await file.arrayBuffer()).includes(Buffer.from("Exif\0\0")));
+      if (large) assert.ok(file.size <= 4 * 1024 ** 2);
+      const dims = pdf ? [[842,595],[495,742]] : large ? [[2400,1600]] : [[600,800]];
+      return json({job_id:id,file_type:pdf?"PDF":"IMAGE",page_count:dims.length,
+        pages:dims.map(([width,height],i)=>({page:i+1,width,height})),
+        detections:dims.map((_,i)=>({id:"d"+i,type:"PHONE",page:i+1,
+          polygon:pdf ? (i===0 ? box(714,95,32,300) : box(94,96,350,32)) : box(40,50,80,80)})),
+        text_boxes:[],summary:{detected_count:dims.length}});
+    }
+    if (path.endsWith("/upload-url")) return json({upload:{url:origin+"/object",fields:{key:"qa"}}});
+    if (path === "/object" && req.method() === "POST") {
+      const form = await new Response(req.postDataBuffer(),{headers:{"content-type":req.headers()["content-type"]}}).formData();
+      savedBytes = Buffer.from(await form.get("file").arrayBuffer());
+      objectBytes = savedBytes;
+      return route.fulfill({status:204});
+    }
+    if (path.endsWith("/complete")) { saved = true; return json({expires_at:expiry}); }
+    if (path.endsWith("/jobs")) return json({jobs:deleted ? [] : [history(),{...history(),job_id:"expired",is_expired:true}]});
+    if (path.endsWith("/result")) return json({download_url:origin+"/object",filename:"masked_ab12cd34.jpg"});
+    if (path === "/object") return route.continue();
+    if (req.method() === "DELETE") { deleted = true; objectBytes = undefined; return route.fulfill({status:204}); }
+    throw Error("Unexpected mock request");
+  });
+  try {
+    await page.goto(origin);
+    assert.ok(await page.locator("#btn-select-file").isDisabled());
+    await page.check("#chk-disclaimer");
+    await page.click("#btn-accept-disclaimer");
+    await page.setInputFiles("#file-input",resolve(dataset,"12_fake_extension.jpg"));
+    await page.waitForSelector("#error-banner:not(.hidden)");
+    for (const [name,code] of [["12_encrypted.pdf","ENCRYPTED_PDF"],["12_over_11pages.pdf","TOO_MANY_PAGES"],["12_corrupted.png","CORRUPTED_FILE"]]) {
+      await page.setInputFiles("#file-input",resolve(dataset,name));
+      await page.waitForFunction(code=>document.querySelector("#error-title").textContent.includes(code),code);
+      assert.ok(await page.locator("#btn-start-detect").isDisabled());
+    }
+    await page.setInputFiles("#file-input",resolve(dataset,"10_exif_rotated.jpg"));
+    await page.click("#btn-start-detect");
+    await page.waitForSelector("#result-type-list input");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    if (mobile) {
+      await page.tap('button[data-panel="items"]');
+      assert.ok(await page.locator("#item-panel").isVisible());
+      await page.tap('button[data-panel="types"]');
+    }
+    await page.uncheck("#result-type-list input");
+    const off = await download(page);
+    assert.ok((await imagePixels(page,off.data))[2] > 200);
+    await page.check("#result-type-list input");
+    await page.click("#btn-tool-rect");
+    const canvas = page.locator("#preview-canvas");
+    await canvas.scrollIntoViewIfNeeded();
+    const b = await canvas.boundingBox();
+    await page.mouse.move(b.x+b.width*.45,b.y+b.height*.45);
+    await page.mouse.down();
+    await page.mouse.move(b.x+b.width*.55,b.y+b.height*.55,{steps:5});
+    await page.mouse.up();
+    await page.click("#btn-undo");
+    await page.click("#btn-redo");
+    const on = await download(page);
+    assert.equal(on.name,"masked_ab12cd34.jpg");
+    assert.deepEqual(await imagePixels(page,on.data),[600,800,0,0,255]);
+    assert.ok(!on.data.includes(Buffer.from("Exif\0\0")));
+    assert.equal(posts,1);
+    assert.equal(savedBytes,undefined);
+    const hold = page.locator("#btn-hold-original");
+    await hold.dispatchEvent("pointerdown");
+    const previewChannel = () => canvas.evaluate(c => c.getContext("2d").getImageData(70,80,1,1).data[0]);
+    assert.ok(await previewChannel() > 200);
+    await hold.dispatchEvent("pointercancel");
+    assert.equal(await previewChannel(),0);
+    if (mobile) {
+      await page.click("#btn-tool-brush");
+      await canvas.scrollIntoViewIfNeeded();
+      const area = await canvas.boundingBox();
+      await page.touchscreen.tap(area.x+area.width/3,area.y+area.height/2);
+      const stroke = await page.evaluate(async()=>{
+        const {appState} = await import("/js/state.js");
+        const edit = appState.edits.at(-1);
+        return edit.kind === "STROKE" && Math.abs(edit.points[0][0]-200)<3 && Math.abs(edit.points[0][1]-400)<3;
+      });
+      assert.ok(stroke);
+      await page.click("#btn-undo");
+    }
+    await page.click("#btn-save-result");
+    await page.waitForSelector("#btn-save-result.is-saved");
+    assert.ok(savedBytes.equals(on.data),"stored object differs from masked download");
+    await page.click("#btn-history");
+    await page.waitForSelector(".history-item");
+    assert.equal(await page.locator(".is-expired button").count(),0);
+    const again = page.waitForEvent("download");
+    await page.getByRole("button",{name:"다시 받기",exact:true}).click();
+    assert.ok((await readFile(await (await again).path())).equals(on.data),"retrieved object differs from masked download");
+    page.once("dialog",dialog=>dialog.accept());
+    await page.getByRole("button",{name:"삭제",exact:true}).click();
+    await page.click("#btn-refresh-history");
+    await page.waitForSelector(".history-empty");
+    assert.ok(deleted);
+    await page.click("#btn-close-history");
+    await page.click("#btn-new-file");
+    assert.equal(await canvas.evaluate(c=>c.width),0);
+    pdf = true;
+    await page.setInputFiles("#file-input",resolve(dataset,"06_rotated_cropbox.pdf"));
+    await page.click("#btn-start-detect");
+    await page.waitForSelector("#result-type-list input:visible");
+    await page.click("#btn-next-page");
+    await page.waitForFunction(()=>document.querySelector("#page-indicator").textContent.startsWith("2 / 2"));
+    await page.click("#btn-prev-page");
+    const out = await download(page);
+    assert.equal(out.name,"masked_ab12cd34.pdf");
+    const parsed = await PDFDocument.load(out.data);
+    assert.deepEqual(parsed.getPages().map(p=>[p.getWidth(),p.getHeight()]),[[842,595],[495,742]]);
+    for (const p of parsed.getPages()) {
+      const resources = p.node.Resources();
+      assert.equal(resources.lookup(PDFName.of("XObject")).keys().length,1);
+      assert.equal(resources.lookup(PDFName.of("Font"))?.keys().length || 0,0);
+    }
+    const checks = await page.evaluate(async bytes=>{
+      const doc = await window.pdfjsLib.getDocument({data:Uint8Array.from(bytes)}).promise;
+      const results = [];
+      for (let i=1;i<=doc.numPages;i++) {
+        const p = await doc.getPage(i);
+        const v = p.getViewport({scale:1});
+        const c = document.createElement("canvas");
+        c.width=v.width; c.height=v.height;
+        const ctx = c.getContext("2d");
+        await p.render({canvasContext:ctx,viewport:v}).promise;
+        const at = i===1 ? [725,120] : [125,117];
+        results.push([(await p.getTextContent()).items.length,ctx.getImageData(...at,1,1).data[0],ctx.getImageData(20,20,1,1).data[0]]);
+      }
+      return {results,attachments:await doc.getAttachments()};
+    },Array.from(out.data));
+    assert.deepEqual(checks,{results:[[0,0,255],[0,0,255]],attachments:null});
+    await page.click("#btn-new-file");
+    pdf = false;
+    large = true;
+    await page.setInputFiles("#file-input",largePath);
+    await page.click("#btn-start-detect");
+    await page.waitForSelector("#result-type-list input:visible");
+    const resized = await download(page);
+    assert.ok(!resized.data.includes(Buffer.from("Exif\0\0")));
+    objectBytes = resized.data;
+    const sample = await page.evaluate(async ()=>{
+      const image = await createImageBitmap(await (await fetch("/object")).blob());
+      const c = document.createElement("canvas");
+      const ctx = c.getContext("2d");
+      ctx.drawImage(image,-140,-110);
+      return [image.width,image.height,ctx.getImageData(0,0,1,1).data[0]];
+    });
+    objectBytes = undefined;
+    assert.deepEqual(sample,[3600,2400,0]);
+    await page.click("#btn-new-file");
+    await page.click("#btn-mock-preview");
+    await page.waitForSelector('input[name="resultRrnMode"]:visible');
+    const frontPixel = async () => {
+      const result = await download(page);
+      assert.ok(result.name.endsWith(".png"));
+      return page.evaluate(async bytes=>{
+        const img = await createImageBitmap(new Blob([Uint8Array.from(bytes)]));
+        const c = document.createElement("canvas");
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img,-400,-228);
+        return ctx.getImageData(0,0,1,1).data[0];
+      },Array.from(result.data));
+    };
+    assert.ok(await frontPixel() > 200);
+    await page.check('input[name="resultRrnMode"][value="FULL"]');
+    assert.equal(await frontPixel(),0);
+    if (mobile) await page.tap('button[data-panel="items"]');
+    await page.uncheck("#detection-item-list input >> nth=0");
+    assert.ok(await frontPixel() > 200);
+    await page.click("#btn-new-file");
+    await page.goto(origin+"/slides");
+    for (let i=0;i<5;i++) {
+      assert.equal(await page.locator("section:visible").count(),1);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+      assert.equal(await page.locator("#counter").innerText(),(i+1)+" / 5");
+      if (i<4) await page.keyboard.press("ArrowRight");
+    }
+    await page.click("#prev");
+    assert.equal(await page.locator("#counter").innerText(),"4 / 5");
+    const printed = await PDFDocument.load(await page.pdf({preferCSSPageSize:true}));
+    assert.equal(printed.getPageCount(),5);
+    assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage).sort()),["pii_masking_client_id","pii_masking_disclaimer_accepted"]);
+    assert.deepEqual(faults,[]);
+    console.log(`PASS ${viewport.width}x${viewport.height} consent, validation, editor, toggles, JPEG, PDF, storage lifecycle, privacy`);
+  } finally { await context.close(); }
+}
+let browser;
+const temp = await mkdtemp(resolve(tmpdir(),"mask-qa-"));
+const largePath = resolve(temp,"large.jpg");
+try {
+  execFileSync(process.env.QA_PYTHON || "python",[resolve(here,"large_fixture.py"),largePath]);
+  browser = await chromium.launch({channel:process.env.QA_CHANNEL || "msedge",headless:true});
+  console.log("Chromium engine",browser.version());
+  for (const viewport of [{width:1440,height:900},{width:390,height:844}]) await scenario(browser,viewport);
+} finally { await browser?.close(); server.close(); await rm(temp,{recursive:true,force:true}); }

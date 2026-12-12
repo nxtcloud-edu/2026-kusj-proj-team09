@@ -376,6 +376,16 @@ body {
   gap: 16px;
 }
 
+.panel-switch { display: none; }
+@media (max-width: 768px) {
+  .panel-switch { display: flex; gap: 8px; }
+  .panel-switch [aria-pressed="true"] { border-color: currentColor; font-weight: bold; }
+  .editor-sidebar[data-panel="types"] #item-panel,
+  .editor-sidebar[data-panel="items"] #type-panel { display: none; }
+  .editor-toolbar__right, .editor-toolbar__left { flex-wrap: wrap; }
+  .editor-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
 .sidebar-block {
   border: 1px solid var(--border);
   border-radius: 8px;

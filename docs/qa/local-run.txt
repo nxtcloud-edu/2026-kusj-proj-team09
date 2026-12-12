@@ -1,0 +1,15 @@
+2026-12-12 KST | Windows | local HTTP mocks
+Base c15522dd531ed144f98886aaba78dff1e383ac04 with the frontend changes in this commit
+
+python tests/dataset/audit_labels.py
+files=15 label_records=12 bbox=18 note_only=4
+Exit 0
+
+npm.cmd test --prefix tests/browser
+Chromium engine 159.0.4402.55
+PASS 1440x900 consent, validation, editor, toggles, JPEG, PDF, storage lifecycle, privacy
+PASS 390x844 consent, validation, editor, toggles, JPEG, PDF, storage lifecycle, privacy
+Exit 0
+
+390x844 uses emulated touch in desktop Edge. Both runs checked PNG output
+and rendered the standalone presentation into five printable PDF pages.

@@ -14,8 +14,22 @@ export async function loadPdfDocument(file) {
     throw new Error("PDF.js 라이브러리가 로드되지 않았습니다.");
   }
   const arrayBuffer = await file.arrayBuffer();
-  const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
-  return loadingTask.promise;
+  const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false });
+  let doc;
+  try {
+    doc = await loadingTask.promise;
+  } catch (error) {
+    await loadingTask.destroy();
+    if (error.name === "PasswordException") {
+      throw Object.assign(new Error("암호를 해제한 PDF를 선택해 주세요."), { code: "ENCRYPTED_PDF" });
+    }
+    throw error;
+  }
+  if (doc.numPages > 10) {
+    await doc.destroy();
+    throw Object.assign(new Error("PDF는 10페이지까지 처리할 수 있습니다."), { code: "TOO_MANY_PAGES" });
+  }
+  return doc;
 }
 
 export function isDetectionActive(detection, state) {
@@ -185,7 +199,11 @@ function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, s
   });
 }
 
+const previewRequests = new WeakMap();
+
 export async function renderPreviewCanvas(canvas, state, options = {}) {
+  const request = Symbol();
+  previewRequests.set(canvas, request);
   const { pageNumber = 1, showOriginal = false, typeLabels = {}, showTextBoxes = true } = options;
   const ctx = canvas.getContext("2d");
   const maxDisplayWidth = 760;
@@ -198,16 +216,23 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   } else if (state.pdfDoc) {
-    const page = await state.pdfDoc.getPage(pageNumber);
+    const doc = state.pdfDoc;
+    const buffer = document.createElement("canvas");
+    // 원본 보기 해제 시 다음 PDF 렌더를 기다리는 동안에도 원본을 숨긴다.
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const page = await doc.getPage(pageNumber);
+    if (previewRequests.get(canvas) !== request || state.pdfDoc !== doc) return false;
     const unscaledViewport = page.getViewport({ scale: 1 });
     const scale = unscaledViewport.width > maxDisplayWidth ? maxDisplayWidth / unscaledViewport.width : 1.2;
     const viewport = page.getViewport({ scale });
 
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    await page.render({ canvasContext: ctx, viewport }).promise;
+    buffer.width = Math.round(viewport.width);
+    buffer.height = Math.round(viewport.height);
+    await page.render({ canvasContext: buffer.getContext("2d"), viewport }).promise;
+    if (previewRequests.get(canvas) !== request || state.pdfDoc !== doc) return false;
+    canvas.width = buffer.width;
+    canvas.height = buffer.height;
+    ctx.drawImage(buffer, 0, 0);
   } else {
     const pageInfo = state.job?.pages?.[pageNumber - 1] || { width: 595, height: 842 };
     canvas.width = Math.round(pageInfo.width);
@@ -275,6 +300,7 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
 
   // 사용자 보정 영역(POLYGON, RECT, STROKE) 렌더링
   renderUserEdits(ctx, state.edits, pageNumber, origToScreenX, origToScreenY, showOriginal);
+  return true;
 }
 
 /**

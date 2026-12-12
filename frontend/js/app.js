@@ -105,6 +105,7 @@ const els = {
 };
 
 let preparedPayload = null;
+let selectionVersion = 0;
 let isHoldingOriginal = false;
 let typeLabelMap = {};
 let previousViewBeforeHistory = "upload";
@@ -173,9 +174,7 @@ function setActiveTool(tool) {
     els.canvasHint.innerHTML = TOOL_HINTS[tool] || TOOL_HINTS.select;
   }
 
-  if (appState.job) {
-    refreshResultView();
-  }
+  if (appState.job) return refreshResultView();
 }
 
 function updateUndoRedoButtons() {
@@ -257,12 +256,13 @@ async function refreshResultView() {
   updateUndoRedoButtons();
   syncUploadTypeControls();
 
-  await renderPreviewCanvas(els.previewCanvas, appState, {
+  const rendered = await renderPreviewCanvas(els.previewCanvas, appState, {
     pageNumber: appState.currentPage,
     showOriginal: isHoldingOriginal,
     typeLabels: typeLabelMap,
     showTextBoxes: activeTool === "select",
   });
+  if (!rendered || !appState.job) return;
 
   const allDetections = appState.job.detections || [];
   const countsByType = {};
@@ -401,12 +401,12 @@ async function openResultScreen(badgeText) {
   els.resultSection.classList.remove("hidden");
   els.resultMetaBadge.textContent = badgeText;
   resetStorageUi(els);
-  setActiveTool("select");
-  await refreshResultView();
+  await setActiveTool("select");
 }
 
 async function handleFileSelected(file) {
-  if (!file) return;
+  if (!file || !isDisclaimerAccepted()) return;
+  const version = ++selectionVersion;
   clearError();
   resetWorkState();
   preparedPayload = null;
@@ -414,14 +414,20 @@ async function handleFileSelected(file) {
 
   try {
     const payload = await prepareAnalysisPayload(file);
+    if (version !== selectionVersion) {
+      payload.originalBitmap?.close();
+      return;
+    }
+    const pdfDoc = payload.fileType === "PDF" ? await loadPdfDocument(file) : null;
+    if (version !== selectionVersion) {
+      await pdfDoc?.destroy();
+      return;
+    }
+    appState.pdfDoc = pdfDoc;
     appState.originalFile = file;
     appState.originalBitmap = payload.originalBitmap;
     appState.analysis = payload.analysis;
     preparedPayload = payload;
-
-    if (payload.fileType === "PDF") {
-      appState.pdfDoc = await loadPdfDocument(file);
-    }
 
     els.selectedFileName.textContent = file.name;
     if (payload.fileType === "IMAGE" && payload.analysis) {
@@ -437,6 +443,7 @@ async function handleFileSelected(file) {
     els.fileSummary.classList.remove("hidden");
     els.btnStartDetect.disabled = false;
   } catch (err) {
+    if (version !== selectionVersion) return;
     els.fileInput.value = "";
     els.fileSummary.classList.add("hidden");
     showError(err.code, err.message);
@@ -444,7 +451,13 @@ async function handleFileSelected(file) {
 }
 
 function clearSelectedFile() {
+  selectionVersion++;
   resetWorkState();
+  els.previewCanvas.width = 0;
+  els.previewCanvas.height = 0;
+  els.selectedFileName.textContent = "";
+  els.selectedFileMeta.textContent = "";
+  isHoldingOriginal = false;
   preparedPayload = null;
   els.fileInput.value = "";
   els.fileSummary.classList.add("hidden");
@@ -474,8 +487,13 @@ async function handleStartDetection() {
 
 async function handleMockPreview() {
   clearError();
-  resetWorkState();
+  clearSelectedFile();
+  const version = selectionVersion;
   const { bitmap, analysis, mockJob, sampleEdits } = await createMockTestSession();
+  if (version !== selectionVersion) {
+    bitmap.close();
+    return;
+  }
   appState.originalBitmap = bitmap;
   appState.analysis = analysis;
   appState.job = mockJob;
@@ -500,6 +518,13 @@ async function init() {
   }
 
   await renderUploadMaskTypes();
+
+  const sidebar = document.querySelector(".editor-sidebar");
+  const switches = sidebar.querySelectorAll(".panel-switch button");
+  switches.forEach((button) => button.addEventListener("click", () => {
+    sidebar.dataset.panel = button.dataset.panel;
+    switches.forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+  }));
 
   // 업로드 화면: 전체 선택 / 전체 해제
   els.btnSelectAllTypes.addEventListener("click", () => setAllUploadTypes(true));
@@ -630,6 +655,8 @@ async function init() {
   };
   els.btnHoldOriginal.addEventListener("pointerdown", startHold);
   window.addEventListener("pointerup", endHold);
+  window.addEventListener("pointercancel", endHold);
+  window.addEventListener("blur", endHold);
   els.btnHoldOriginal.addEventListener("pointerleave", endHold);
 
   // 결과 합성 및 다운로드 (#47, #54)
