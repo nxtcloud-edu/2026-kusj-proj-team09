@@ -74,3 +74,32 @@ def test_certificate_merged_missing_and_misread_cells():
             assert 110 < r["parts"]["back"][0][0] < 133
             assert r["parts"]["back"][2] == r["polygon"][2]
     assert certificate_regions(boxes[1:], old, (160, 80)) == old
+
+
+def test_all_names_merged_with_birth_dates():
+    from masking import TextLine, document_from_lines
+
+    lines = [TextLine("가족관계증명서", [None] * 7, box("", 40, 0, 90)[1])]
+    for y in (20, 35):
+        text = "김예시 1990년01월01일"
+        chars = [None] * len(text)
+        chars[text.index("1990")] = box("", 60, y, 5)[1]
+        lines.append(TextLine(text, chars, box("", 20, y, 86)[1]))
+        lines.append(TextLine("900101-123456", [None] * 13, box("", 110, y, 45)[1]))
+    _, boxes = document_from_lines(lines)
+    regions = certificate_regions(boxes, [], (160, 60), lines)
+    assert Counter(r["type"] for r in regions) == {"NAME": 2, "BIRTH_DATE": 2, "RRN": 2}
+    assert all(
+        58 < r["polygon"][0][0] <= 60 for r in regions if r["type"] == "BIRTH_DATE"
+    )
+    assert all("back" in r["parts"] for r in regions if r["type"] == "RRN")
+    for line in lines:
+        line.chars[:] = [None] * len(line.text)
+    assert certificate_regions(boxes, [], (160, 60), lines) == []
+
+
+def test_column_headers_are_not_names():
+    from pii_detector import detect_anchor
+
+    _, boxes = build_document([box("성명", 20, 10, 20), box("출생 연월일", 60, 10, 40)])
+    assert detect_anchor(boxes) == []
