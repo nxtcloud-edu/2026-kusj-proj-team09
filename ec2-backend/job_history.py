@@ -11,6 +11,7 @@ from typing import Any, Optional
 import uuid
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 import db
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/api/v1", tags=["jobs-history"])
 
 DEFAULT_HISTORY_LIMIT = 20
 MAX_HISTORY_LIMIT = 50
+RESULT_EXTENSIONS = ("pdf", "png", "jpg", "jpeg")
 PRESIGNED_GET_EXPIRES_SECONDS = 300  # 5분 (05-api.md 3.7절)
 
 SQL_LIST_CLIENT_JOBS = """
@@ -30,8 +32,8 @@ SELECT
     pipeline_mode,
     page_count,
     detected_count,
-    result_saved,
     s3_object_key,
+    result_saved_at,
     created_at,
     expires_at,
     deleted_at
@@ -51,8 +53,8 @@ SELECT
     pipeline_mode,
     page_count,
     detected_count,
-    result_saved,
     s3_object_key,
+    result_saved_at,
     created_at,
     expires_at,
     deleted_at
@@ -125,6 +127,10 @@ def _parse_datetime_utc(value: Any) -> datetime:
     raise ValueError("지원하지 않는 시각 형식입니다.")
 
 
+def _is_result_saved(row: dict[str, Any]) -> bool:
+    return row.get("result_saved_at") is not None
+
+
 def _is_job_expired_or_deleted(row: dict[str, Any], now_utc: datetime) -> bool:
     """작업 상태가 DELETED/EXPIRED이거나 expires_at이 지났는지 판별합니다."""
     status = str(row.get("status") or "").upper()
@@ -142,7 +148,7 @@ def _resolve_download_extension(row: dict[str, Any]) -> str:
     if s3_key:
         _, ext = posixpath.splitext(s3_key)
         clean_ext = ext.lstrip(".").lower()
-        if clean_ext in {"pdf", "png", "jpg", "jpeg"}:
+        if clean_ext in RESULT_EXTENSIONS:
             return clean_ext
     file_type = str(row.get("file_type") or "").upper()
     return "pdf" if file_type == "PDF" else "png"
@@ -222,24 +228,10 @@ def _delete_s3_result_objects(
     job_id: str,
     s3_object_key: Optional[str],
 ) -> None:
-    """
-    S3에 보관된 결과물(results/{job_id}.*)을 즉시 삭제합니다 (이슈 #34).
-    - s3_object_key가 기록된 경우 해당 키를 삭제하고,
-    - 동일 prefix(results/{job_id}.) 객체가 남아 있으면 함께 제거합니다.
-    """
-    if not bucket:
-        return
-
-    keys_to_delete: set[str] = set()
+    """기록된 객체 키와 작업별 결과 키를 버킷 조회 없이 삭제합니다."""
+    keys_to_delete = {f"results/{job_id}.{ext}" for ext in RESULT_EXTENSIONS}
     if s3_object_key:
         keys_to_delete.add(s3_object_key)
-
-    prefix = f"results/{job_id}."
-    listed = s3_client.list_objects_v2(Bucket=bucket, Prefix=prefix)
-    for obj in listed.get("Contents", []):
-        key = obj.get("Key")
-        if key:
-            keys_to_delete.add(key)
 
     for key in sorted(keys_to_delete):
         s3_client.delete_object(Bucket=bucket, Key=key)
@@ -277,7 +269,7 @@ def list_jobs(
                 "pipeline_mode": row.get("pipeline_mode"),
                 "page_count": int(row.get("page_count") or 1),
                 "detected_count": int(row.get("detected_count") or 0),
-                "result_saved": bool(row.get("result_saved")),
+                "result_saved": _is_result_saved(row),
                 "created_at": _format_utc_iso(created_dt),
                 "expires_at": _format_utc_iso(expires_dt),
                 "is_expired": is_expired,
@@ -319,7 +311,7 @@ def get_job_result_download_url(
         )
 
     s3_object_key = str(row.get("s3_object_key") or "").strip()
-    if not bool(row.get("result_saved")) or not s3_object_key:
+    if not _is_result_saved(row) or not s3_object_key:
         raise HistoryApiError(
             404,
             "RESULT_NOT_FOUND",
@@ -388,9 +380,11 @@ def delete_job_and_result(
         )
 
     s3_object_key = str(row.get("s3_object_key") or "").strip() or None
-    if bool(row.get("result_saved")) or s3_object_key:
+    if _is_result_saved(row) or s3_object_key:
         bucket = os.getenv("S3_BUCKET", "").strip()
-        if bucket:
+        if not bucket:
+            raise HistoryApiError(500, "INTERNAL_ERROR", "결과 보관 버킷 설정이 완료되지 않았습니다.")
+        try:
             s3_client = _get_s3_client()
             _delete_s3_result_objects(
                 s3_client=s3_client,
@@ -398,6 +392,8 @@ def delete_job_and_result(
                 job_id=normalized_job_id,
                 s3_object_key=s3_object_key,
             )
+        except (BotoCoreError, ClientError) as exc:
+            raise HistoryApiError(500, "INTERNAL_ERROR", "보관된 결과물을 삭제할 수 없습니다.") from exc
 
     _db_mark_deleted(job_id=normalized_job_id, client_id=client_id)
     return Response(status_code=204)

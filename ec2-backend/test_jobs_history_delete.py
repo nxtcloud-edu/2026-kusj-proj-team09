@@ -8,13 +8,14 @@ import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from fastapi.testclient import TestClient
+from botocore.exceptions import ClientError
 
 import job_history
 import main
@@ -67,7 +68,7 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
                     "pipeline_mode": "HYBRID_PDF",
                     "page_count": 2,
                     "detected_count": 9,
-                    "result_saved": True,
+                    "result_saved_at": now - timedelta(minutes=10),
                     "s3_object_key": f"results/{self.JOB_SAVED_ID}.pdf",
                     "created_at": now - timedelta(minutes=10),
                     "expires_at": now + timedelta(hours=23, minutes=50),
@@ -81,7 +82,7 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
                     "pipeline_mode": "IMAGE",
                     "page_count": 1,
                     "detected_count": 4,
-                    "result_saved": False,
+                    "result_saved_at": None,
                     "s3_object_key": None,
                     "created_at": now - timedelta(minutes=20),
                     "expires_at": now + timedelta(hours=23, minutes=40),
@@ -95,7 +96,7 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
                     "pipeline_mode": "ELECTRONIC_PDF",
                     "page_count": 1,
                     "detected_count": 2,
-                    "result_saved": True,
+                    "result_saved_at": now - timedelta(hours=25),
                     "s3_object_key": f"results/{self.JOB_EXPIRED_ID}.pdf",
                     "created_at": now - timedelta(hours=25),
                     "expires_at": now - timedelta(hours=1),
@@ -109,7 +110,7 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
                     "pipeline_mode": "IMAGE",
                     "page_count": 1,
                     "detected_count": 3,
-                    "result_saved": True,
+                    "result_saved_at": now - timedelta(minutes=5),
                     "s3_object_key": f"results/{self.JOB_DELETED_ID}.png",
                     "created_at": now - timedelta(minutes=5),
                     "expires_at": now + timedelta(hours=23),
@@ -117,6 +118,11 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
                 },
             ]
         )
+
+    def test_queries_select_mysql_result_saved_at(self):
+        for query in (job_history.SQL_LIST_CLIENT_JOBS, job_history.SQL_GET_JOB_BY_ID):
+            self.assertRegex(query, r"\bresult_saved_at\b")
+            self.assertNotRegex(query, r"\bresult_saved\b")
 
     def test_list_jobs_excludes_deleted_and_enforces_limit(self):
         """GET /api/v1/jobs가 삭제된 작업을 제외하고 result_saved 및 limit(기본20, 최대50)을 지키는지 확인"""
@@ -129,6 +135,8 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
             self.assertNotIn(self.JOB_DELETED_ID, returned_ids)
             self.assertEqual(returned_ids[0], self.JOB_SAVED_ID)
             self.assertTrue(jobs[0]["result_saved"])
+            unsaved = next(j for j in jobs if j["job_id"] == self.JOB_UNSAVED_ID)
+            self.assertFalse(unsaved["result_saved"])
             self.assertFalse(jobs[0]["is_expired"])
 
             expired_item = next(j for j in jobs if j["job_id"] == self.JOB_EXPIRED_ID)
@@ -206,10 +214,9 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
 
     def test_delete_job_removes_s3_objects_and_subsequent_download_returns_410(self):
         """DELETE /api/v1/jobs/{id} 실행 시 S3 삭제, RDS DELETED 갱신(204), 이후 다운로드 410 확인 (#34)"""
-        mock_s3 = MagicMock()
-        mock_s3.list_objects_v2.return_value = {
-            "Contents": [{"Key": f"results/{self.JOB_SAVED_ID}.pdf"}]
-        }
+        mock_s3 = MagicMock(spec_set=["delete_object"])
+        recorded_key = f"results/{self.JOB_SAVED_ID}/masked.pdf"
+        self.store.jobs[self.JOB_SAVED_ID]["s3_object_key"] = recorded_key
 
         with (
             patch.dict(os.environ, {"S3_BUCKET": "kusj-dl-18-results"}),
@@ -223,6 +230,8 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
                 headers={"X-Client-Id": self.OTHER_ID},
             )
             self.assertEqual(res_other.status_code, 404)
+            mock_s3.delete_object.assert_not_called()
+            self.assertEqual(self.store.jobs[self.JOB_SAVED_ID]["status"], "COMPLETED")
 
             # 본인 삭제 요청 -> 204 No Content 및 S3 삭제 확인
             res_del = self.client.delete(
@@ -230,9 +239,10 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
                 headers={"X-Client-Id": self.OWNER_ID},
             )
             self.assertEqual(res_del.status_code, 204)
-            mock_s3.delete_object.assert_called_once_with(
-                Bucket="kusj-dl-18-results",
-                Key=f"results/{self.JOB_SAVED_ID}.pdf",
+            keys = [f"results/{self.JOB_SAVED_ID}.{ext}" for ext in ("pdf", "png", "jpg", "jpeg")]
+            self.assertCountEqual(
+                mock_s3.delete_object.call_args_list,
+                [call(Bucket="kusj-dl-18-results", Key=key) for key in [recorded_key, *keys]],
             )
             self.assertEqual(self.store.jobs[self.JOB_SAVED_ID]["status"], "DELETED")
 
@@ -243,6 +253,45 @@ class TestJobsHistoryAndDelete(unittest.TestCase):
             )
             self.assertEqual(res_after.status_code, 410)
             self.assertEqual(res_after.json()["error"]["code"], "JOB_EXPIRED")
+
+
+    def test_saved_delete_requires_bucket_even_without_recorded_key(self):
+        self.store.jobs[self.JOB_SAVED_ID]["s3_object_key"] = None
+        with (
+            patch.dict(os.environ, {"S3_BUCKET": ""}),
+            patch.object(job_history, "_db_get_job", side_effect=self.store.get_job),
+            patch.object(job_history, "_db_mark_deleted") as mark_deleted,
+            patch.object(job_history, "_get_s3_client") as get_client,
+        ):
+            response = self.client.delete(
+                f"/api/v1/jobs/{self.JOB_SAVED_ID}", headers={"X-Client-Id": self.OWNER_ID},
+            )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["error"]["code"], "INTERNAL_ERROR")
+        get_client.assert_not_called()
+        mark_deleted.assert_not_called()
+
+    def test_partial_s3_failure_keeps_job_retryable(self):
+        mock_s3 = MagicMock(spec_set=["delete_object"])
+        mock_s3.delete_object.side_effect = [
+            {},
+            ClientError({"Error": {"Code": "AccessDenied"}}, "DeleteObject"),
+        ]
+        url = f"/api/v1/jobs/{self.JOB_SAVED_ID}"
+        headers = {"X-Client-Id": self.OWNER_ID}
+        with (
+            patch.dict(os.environ, {"S3_BUCKET": "test-results"}),
+            patch.object(job_history, "_db_get_job", side_effect=self.store.get_job),
+            patch.object(job_history, "_db_mark_deleted", side_effect=self.store.mark_deleted) as mark_deleted,
+            patch.object(job_history, "_get_s3_client", return_value=mock_s3),
+        ):
+            response = self.client.delete(url, headers=headers)
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(response.json()["error"]["code"], "INTERNAL_ERROR")
+            mark_deleted.assert_not_called()
+            mock_s3.delete_object.side_effect = None
+            self.assertEqual(self.client.delete(url, headers=headers).status_code, 204)
+            mark_deleted.assert_called_once_with(job_id=self.JOB_SAVED_ID, client_id=self.OWNER_ID)
 
 
 if __name__ == "__main__":
