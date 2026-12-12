@@ -1,7 +1,7 @@
 """
 file_validator.py
 - 이슈 #30(업로드 파일 검증: 매직 바이트, 크기) 및 02-privacy-compliance.md 3.3절 준수 모듈
-- Starlette MultiPartParser.max_file_size를 5MB로 설정해 디스크(/tmp) 임시 파일 없이 RAM에서만 읽습니다.
+- multipart 요청 본문 크기를 제한해 디스크 임시 파일 없이 RAM에서만 읽습니다.
 - 업로드 파일명(UploadFile.filename)은 절대 읽거나 로그에 남기지 않습니다.
 """
 
@@ -9,17 +9,15 @@ from dataclasses import dataclass
 import re
 import struct
 from fastapi import Request
-from starlette.datastructures import UploadFile
-from starlette.formparsers import MultiPartParser
+from starlette.datastructures import FormData, UploadFile
+from starlette.exceptions import HTTPException
+from starlette.formparsers import FormParser, MultiPartException, MultiPartParser, parse_options_header
 
 # 최대 허용 분석용 파일 크기: 4MB (이미지 분석용 사본 및 PDF 공통)
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 
-# Starlette SpooledTemporaryFile이 /tmp로 디스크 스풀링하지 않도록 5MB를 메모리 한도로 지정 (기본값 1MB)
-SPOOL_MAX_BYTES = 5 * 1024 * 1024
-MultiPartParser.max_file_size = SPOOL_MAX_BYTES
-if hasattr(UploadFile, "spool_max_size"):
-    UploadFile.spool_max_size = SPOOL_MAX_BYTES
+# multipart 경계 및 필드에 64 KiB 추가 허용
+MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 64 * 1024
 
 # PDF 최대 허용 페이지 수 (05-api.md 1.2절)
 MAX_PDF_PAGES = 10
@@ -137,30 +135,55 @@ def _inspect_pdf_bytes(data: bytes) -> int:
     return page_count
 
 
+def _file_too_large() -> FileValidationError:
+    return FileValidationError(413, "FILE_TOO_LARGE", "서버로 보내는 파일은 4MB까지 가능합니다.")
+
+
+async def _bounded_body(request: Request):
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > MAX_BODY_BYTES:
+            raise _file_too_large()
+        yield chunk
+
+
+async def _parse_upload_form(request: Request) -> FormData:
+    media_type, _ = parse_options_header(request.headers.get("content-type", ""))
+    if media_type == b"multipart/form-data":
+        parser = MultiPartParser(request.headers, _bounded_body(request), max_files=1, max_fields=5)
+        # No file can exceed the total number of bytes yielded to this parser.
+        parser.spool_max_size = MAX_BODY_BYTES
+    elif media_type == b"application/x-www-form-urlencoded":
+        parser = FormParser(request.headers, _bounded_body(request), max_fields=5)
+    else:
+        return FormData()
+    try:
+        return await parser.parse()
+    except MultiPartException as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+
+
 async def read_and_validate_upload(request: Request) -> ValidatedUpload:
     """
     multipart/form-data의 'file' 필드를 디스크 스풀링 없이 RAM으로 읽어 검증합니다.
     검증 순서:
     1) Content-Length 사전 크기 확인
-    2) MultiPartParser.max_file_size=5MB 설정으로 메모리에서 multipart 파싱 (파일명 미조회)
+    2) 실제 본문 크기를 제한하며 메모리에서 multipart 파싱 (파일명 미조회)
     3) 4MB 초과 여부 확인 -> 413 FILE_TOO_LARGE
     4) 매직 바이트(%PDF-, \\x89PNG, \\xFF\\xD8\\xFF) 확인 -> 불일치 시 415 UNSUPPORTED_FILE_TYPE
     5) 기본 포맷 무결성/암호화/페이지 수 확인 -> 실패 시 422
     """
     content_length = request.headers.get("content-length")
-    if content_length and content_length.isdigit():
-        # multipart 경계 헤더 여유분(64KB)을 감안해 명백한 대용량 요청을 조기 차단
-        if int(content_length) > MAX_UPLOAD_BYTES + 65536:
-            raise FileValidationError(
-                413,
-                "FILE_TOO_LARGE",
-                "서버로 보내는 파일은 4MB까지 가능합니다.",
-            )
+    if content_length and content_length.isascii() and content_length.isdigit():
+        length = content_length.lstrip("0")
+        if len(length) > len(str(MAX_BODY_BYTES)) or int(length or "0") > MAX_BODY_BYTES:
+            raise _file_too_large()
 
-    # MultiPartParser.max_file_size(5MB) 설정에 의해 4MB 이하 파일은 /tmp 없이 RAM에서만 처리됨
-    async with request.form(max_files=1, max_fields=5) as form:
+    form = await _parse_upload_form(request)
+    try:
         upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
+        if not isinstance(upload, UploadFile):
             raise FileValidationError(
                 422,
                 "CORRUPTED_FILE",
@@ -169,16 +192,14 @@ async def read_and_validate_upload(request: Request) -> ValidatedUpload:
 
         # 최대 4MB + 1바이트까지만 읽어 초과 여부를 즉시 판별
         file_bytes = await upload.read(MAX_UPLOAD_BYTES + 1)
+    finally:
+        await form.close()
 
     if len(file_bytes) == 0:
         raise FileValidationError(422, "CORRUPTED_FILE", "빈 파일은 분석할 수 없습니다.")
 
     if len(file_bytes) > MAX_UPLOAD_BYTES:
-        raise FileValidationError(
-            413,
-            "FILE_TOO_LARGE",
-            "서버로 보내는 파일은 4MB까지 가능합니다.",
-        )
+        raise _file_too_large()
 
     # 확장자나 Content-Type이 아닌 파일 선두 매직 바이트로만 형식 판별
     if file_bytes.startswith(MAGIC_PDF):

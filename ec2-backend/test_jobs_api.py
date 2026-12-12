@@ -5,7 +5,6 @@ test_jobs_api.py
 
 import io
 import logging
-import os
 from pathlib import Path
 import struct
 import sys
@@ -19,6 +18,7 @@ BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import httpx
 from fastapi.testclient import TestClient
 
 from logging_config import AUDIT_LOGGER_NAME
@@ -91,19 +91,15 @@ class TestJobsAndSecurity(unittest.TestCase):
     def test_spoofed_extension_rejected_with_415_and_no_temp_file(self):
         """위조 확장자(.png지만 실제 내용은 EXE) 업로드 시 415 반환 및 /tmp 미생성 확인 (#30)"""
         fake_png = b"MZ\x90\x00ThisIsExecutableNotPng"
-        temp_dir = tempfile.gettempdir()
-        before_files = set(os.listdir(temp_dir))
-
-        res = self.client.post(
-            "/api/v1/jobs",
-            headers={"X-Client-Id": self.VALID_CLIENT_ID},
-            files={"file": ("secret_salary_list.png", io.BytesIO(fake_png), "image/png")},
-        )
-
-        after_files = set(os.listdir(temp_dir))
+        with patch.object(tempfile.SpooledTemporaryFile, "rollover", side_effect=AssertionError) as rollover:
+            res = self.client.post(
+                "/api/v1/jobs",
+                headers={"X-Client-Id": self.VALID_CLIENT_ID},
+                files={"file": ("secret_salary_list.png", io.BytesIO(fake_png), "image/png")},
+            )
+        rollover.assert_not_called()
         self.assertEqual(res.status_code, 415)
         self.assertEqual(res.json()["error"]["code"], "UNSUPPORTED_FILE_TYPE")
-        self.assertEqual(before_files, after_files)
 
         # 무민감 로깅 확인: 원본 파일명과 X-Client-Id가 로그에 없어야 함 (#35)
         joined_logs = "\n".join(self.log_handler.messages)
@@ -214,6 +210,60 @@ class TestJobsAndSecurity(unittest.TestCase):
         self.assertNotIn("Traceback", joined_logs)
         self.assertNotIn("SENSITIVE_OCR_TEXT_SHOULD_NOT_APPEAR", joined_logs)
         self.assertNotIn("sensitive_doc.png", joined_logs)
+
+
+class TestMultipartStream(unittest.IsolatedAsyncioTestCase):
+    async def test_upload_limits_without_disk_rollover(self):
+        mib = 1024 * 1024
+        filename = "private-document.png"
+        marker = b"PRIVATE_CONTENT_MARKER"
+        header = (
+            f'--test\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n\r\n'
+        ).encode()
+        cases = [
+            # File size, declared length, expected status, should read closing boundary
+            (2 * mib, None, 201, True),
+            (4 * mib, "1", 201, True),
+            (4 * mib + 1, None, 413, True),
+            (5 * mib, None, 413, False),
+            (5 * mib, "1", 413, False),
+        ]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+            for size, declared_length, status, should_finish in cases:
+                with self.subTest(size=size, declared_length=declared_length):
+                    read_boundary = False
+                    payload = (_make_valid_png() + marker).ljust(size, b"x")
+
+                    async def stream():
+                        nonlocal read_boundary
+                        yield header
+                        for offset in range(0, size, mib):
+                            yield payload[offset:offset + mib]
+                        read_boundary = True
+                        yield b"\r\n--test--\r\n"
+
+                    headers = {
+                        "X-Client-Id": TestJobsAndSecurity.VALID_CLIENT_ID,
+                        "Content-Type": "multipart/form-data; boundary=test",
+                    }
+                    if declared_length is not None:
+                        headers["Content-Length"] = declared_length
+                    with (
+                        patch.object(tempfile.SpooledTemporaryFile, "rollover", side_effect=AssertionError) as rollover,
+                        patch.object(main, "_try_db_create_job"),
+                        patch.object(main, "_try_db_complete_job"),
+                        self.assertLogs(AUDIT_LOGGER_NAME) as audit,
+                    ):
+                        response = await client.post("/api/v1/jobs", headers=headers, content=stream())
+
+                    rollover.assert_not_called()
+                    self.assertEqual(response.status_code, status)
+                    self.assertEqual(read_boundary, should_finish)
+                    if status == 413:
+                        self.assertEqual(response.json()["error"]["code"], "FILE_TOO_LARGE")
+                    logs = "\n".join(audit.output)
+                    for sensitive in (filename, marker.decode(), TestJobsAndSecurity.VALID_CLIENT_ID):
+                        self.assertNotIn(sensitive, logs)
 
 
 if __name__ == "__main__":

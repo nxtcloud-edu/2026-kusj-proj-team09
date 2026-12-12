@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 import db
 from db import check_db_connection, close_pool, init_pool
 from file_validator import FileValidationError, read_and_validate_upload
+from job_history import HistoryApiError, router as history_router
 from lambda_client import LambdaWorkerError, invoke_detect_worker
 from logging_config import (
     log_audit_event,
@@ -18,6 +19,7 @@ from logging_config import (
     set_audit_job_id,
     setup_sanitized_logging,
 )
+from result_storage import ResultStorageError, router as result_storage_router
 
 setup_sanitized_logging()
 
@@ -64,6 +66,24 @@ async def sanitized_audit_middleware(request: Request, call_next):
 # 오류 응답 공통 형식: {"error": {"code": ..., "message": ...}}
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
+    set_audit_error_code(exc.code)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.code, "message": exc.message}},
+    )
+
+
+@app.exception_handler(HistoryApiError)
+async def history_error_handler(request: Request, exc: HistoryApiError):
+    set_audit_error_code(exc.code)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.code, "message": exc.message}},
+    )
+
+
+@app.exception_handler(ResultStorageError)
+async def result_storage_error_handler(request: Request, exc: ResultStorageError):
     set_audit_error_code(exc.code)
     return JSONResponse(
         status_code=exc.status_code,
@@ -179,6 +199,10 @@ def _try_db_fail_job(job_id: str, client_id: str, error_code: str) -> None:
             next(gen)
         except StopIteration:
             pass
+
+
+app.include_router(history_router)
+app.include_router(result_storage_router)
 
 
 @app.get("/health")
