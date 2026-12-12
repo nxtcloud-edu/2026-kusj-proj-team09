@@ -119,7 +119,11 @@ async function scenario(browser, viewport) {
         pages:dims.map(([width,height],i)=>({page:i+1,width,height})),
         detections:dims.map((_,i)=>({id:"d"+i,type:"PHONE",page:i+1,
           polygon:pdf ? (i===0 ? box(714,95,32,300) : box(94,96,350,32)) : box(40,50,80,80)})),
-        text_boxes:[],summary:{detected_count:dims.length}});
+        text_boxes:large ? [] : dims.flatMap((_,i)=>[
+          {id:"a",page:i+1,polygon:box(245,370,110,60)},
+          {id:"b",page:i+1,polygon:box(365,370,70,60)},
+          {id:"overlap",page:i+1,polygon:box(55,60,40,40)}
+        ]),summary:{detected_count:dims.length}});
     }
     if (path.endsWith("/upload-url")) return json({upload:{url:origin+"/object",fields:{key:"qa"}}});
     if (path === "/object" && req.method() === "POST") {
@@ -197,20 +201,66 @@ async function scenario(browser, viewport) {
       await page.tap('button[data-panel="types"]');
     }
     await capture("editor");
+    const canvas = page.locator("#preview-canvas");
+    // Map document coordinates to CSS pixels, including scaled previews.
+    const at = async (x,y,w=600,h=800) => {
+      await canvas.scrollIntoViewIfNeeded();
+      const b = await canvas.boundingBox();
+      return [b.x+b.width*x/w,b.y+b.height*y/h];
+    };
+    const press = async (...args) => {
+      const point = await at(...args);
+      if (mobile) await page.touchscreen.tap(...point);
+      else await page.mouse.click(...point);
+    };
+    const drag = async (x1,y1,x2,y2) => {
+      const from = await at(x1,y1), to = await at(x2,y2);
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.mouse.move(...to,{steps:5});
+      await page.mouse.up();
+    };
+    const pixel = (x,y) => canvas.evaluate((c,[x,y])=>c.getContext("2d").getImageData(x,y,1,1).data[0],[x,y]);
+    await press(300,400);
+    assert.equal(await pixel(300,400),0);
+    await press(300,400);
+    assert.ok(await pixel(300,400)>200,"second press must remove the text mask");
+    await page.click("#btn-undo");
+    assert.equal(await pixel(300,400),0);
+    await page.click("#btn-redo");
+    assert.ok(await pixel(300,400)>200);
+    await drag(225,345,450,455);
+    await press(300,400);
+    assert.deepEqual(await imagePixels(page,(await download(page)).data),[600,800,0,255,0]);
+    await press(400,400);
+    assert.ok(await pixel(400,400)>200);
+    // A user mask on top of an automatic detection is removed first.
+    await drag(35,45,115,120);
+    await press(70,80);
+    assert.equal(await pixel(70,80),0);
+    assert.ok(await page.locator("#result-type-list input").isChecked());
+    await press(70,80);
+    assert.ok(await pixel(70,80)>200);
+    await press(70,80);
     await page.uncheck("#result-type-list input");
     const off = await download(page);
     assert.ok((await imagePixels(page,off.data))[2] > 200);
     await page.check("#result-type-list input");
     await page.click("#btn-tool-rect");
-    const canvas = page.locator("#preview-canvas");
-    await canvas.scrollIntoViewIfNeeded();
-    const b = await canvas.boundingBox();
-    await page.mouse.move(b.x+b.width*.45,b.y+b.height*.45);
-    await page.mouse.down();
-    await page.mouse.move(b.x+b.width*.55,b.y+b.height*.55,{steps:5});
-    await page.mouse.up();
+    await drag(270,360,330,440);
+    await page.click("#btn-tool-select");
+    await press(300,400);
+    assert.ok(await pixel(300,400)>200);
     await page.click("#btn-undo");
     await page.click("#btn-redo");
+    assert.ok(await pixel(300,400)>200);
+    await page.click("#btn-undo");
+    await page.click("#btn-tool-brush");
+    await drag(350,400,450,400);
+    await page.click("#btn-tool-select");
+    assert.equal(await pixel(400,400),0);
+    await press(400,400);
+    assert.ok(await pixel(400,400)>200);
     const on = await download(page);
     assert.equal(on.name,"masked_ab12cd34.jpg");
     assert.deepEqual(await imagePixels(page,on.data),[600,800,0,0,255]);
@@ -239,7 +289,9 @@ async function scenario(browser, viewport) {
         return edit.kind === "STROKE" && Math.abs(edit.points[0][0]-200)<3 && Math.abs(edit.points[0][1]-400)<3;
       });
       assert.ok(stroke);
-      await page.click("#btn-undo");
+      await page.click("#btn-tool-select");
+      await press(200,400);
+      assert.ok(await pixel(200,400)>200);
     }
     await page.click("#btn-save-result");
     await page.waitForSelector("#btn-save-result.is-saved");
@@ -265,9 +317,28 @@ async function scenario(browser, viewport) {
     await page.click("#btn-start-detect");
     await page.waitForSelector("#result-type-list input:visible");
     await capture("pdf");
+    // Wait for the asynchronous PDF render, not just the page indicator.
+    const waitPdfMask = (landscape, masked) => page.waitForFunction(([wide,black])=>{
+      const c = document.querySelector("#preview-canvas");
+      if ((c.width > c.height) !== wide) return false;
+      const x = 300*c.width/(wide ? 842 : 495);
+      const y = 400*c.height/(wide ? 595 : 742);
+      const [red,,,alpha] = c.getContext("2d").getImageData(x,y,1,1).data;
+      return alpha === 255 && (black ? red === 0 : red > 200);
+    },[landscape,masked]);
+    await press(300,400,842,595);
+    await waitPdfMask(true,true);
     await page.click("#btn-next-page");
     await page.waitForFunction(()=>document.querySelector("#page-indicator").textContent.startsWith("2 / 2"));
+    await waitPdfMask(false,false);
+    await press(300,400,495,742);
+    await waitPdfMask(false,true);
+    await press(300,400,495,742);
+    await waitPdfMask(false,false);
     await page.click("#btn-prev-page");
+    await waitPdfMask(true,true);
+    await press(300,400,842,595);
+    await waitPdfMask(true,false);
     const out = await download(page);
     assert.equal(out.name,"masked_ab12cd34.pdf");
     const parsed = await PDFDocument.load(out.data);

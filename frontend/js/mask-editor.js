@@ -12,7 +12,7 @@ import {
 } from "./mask-controller.js";
 
 const MAX_UNDO_HISTORY = 50;
-const DRAG_THRESHOLD_PX = 6;
+const DRAG_THRESHOLD_PX = 6; // CSS 픽셀 기준
 const SNAP_OVERLAP_THRESHOLD = 0.5; // 드래그 영역과 50% 이상 겹치는 텍스트 박스 자동 선택
 
 function cloneEdits(edits) {
@@ -180,6 +180,46 @@ function isTextBoxAlreadyEdited(state, pageNumber, tbKey) {
   );
 }
 
+// 미리보기에 그린 순서의 역순으로 검사해 맨 위의 보정 하나만 제거한다.
+function removeHitEdit(ctx, state, pageNumber, point, { origToScreenX, origToScreenY }) {
+  const x = point.x / origToScreenX;
+  const y = point.y / origToScreenY;
+  for (let i = state.edits.length - 1; i >= 0; i--) {
+    const edit = state.edits[i];
+    if ((edit.page ?? 1) !== pageNumber) continue;
+
+    if (edit.kind === "POLYGON") {
+      if (!isPointInPolygon(x, y, edit.polygon)) continue;
+    } else if (edit.kind === "RECT") {
+      const r = edit.rect;
+      if (x < r.x || x > r.x + r.w || y < r.y || y > r.y + r.h) continue;
+    } else if (edit.kind === "STROKE" && edit.points.length) {
+      // 브러시의 외접 사각형이 아닌 실제 칠한 획만 선택한다.
+      const path = new Path2D();
+      const [[sx, sy]] = edit.points;
+      path.moveTo(sx * origToScreenX, sy * origToScreenY);
+      for (let j = 1; j < edit.points.length; j++) {
+        const [px, py] = edit.points[j];
+        path.lineTo(px * origToScreenX, py * origToScreenY);
+      }
+      if (edit.points.length === 1) path.lineTo(sx * origToScreenX + 0.1, sy * origToScreenY);
+      ctx.save();
+      ctx.lineCap = ctx.lineJoin = "round";
+      ctx.lineWidth = (edit.radius || 8) * 2 * origToScreenX;
+      const hit = ctx.isPointInStroke(path, point.x, point.y);
+      ctx.restore();
+      if (!hit) continue;
+    } else {
+      continue;
+    }
+
+    pushUndoSnapshot(state);
+    state.edits.splice(i, 1);
+    return true;
+  }
+  return false;
+}
+
 /**
  * 클릭 위치에 해당하는 text_box를 찾습니다 (#45).
  */
@@ -263,6 +303,7 @@ export function attachCanvasEditor({
 
   let activePointerId = null;
   let startPt = null;
+  let startClientX, startClientY;
   let currentPt = null;
   let brushPointsCanvas = [];
   let isDragging = false;
@@ -342,6 +383,8 @@ export function attachCanvasEditor({
 
     captureBaseCanvas();
     startPt = getCanvasPoint(canvas, e);
+    startClientX = e.clientX;
+    startClientY = e.clientY;
     currentPt = startPt;
     isDragging = false;
 
@@ -358,7 +401,7 @@ export function attachCanvasEditor({
 
     const pt = getCanvasPoint(canvas, e);
     currentPt = pt;
-    const dist = Math.hypot(pt.x - startPt.x, pt.y - startPt.y);
+    const dist = Math.hypot(e.clientX - startClientX, e.clientY - startClientY);
     if (dist >= DRAG_THRESHOLD_PX) {
       isDragging = true;
     }
@@ -398,7 +441,9 @@ export function attachCanvasEditor({
     let mutated = false;
 
     if (tool === "select") {
-      if (!isDragging) {
+      if (!isDragging && removeHitEdit(ctx, state, pageNumber, startPt, scaleInfo)) {
+        mutated = true;
+      } else if (!isDragging) {
         // 1) 탐지 후보(꺼진 항목 포함) 클릭 -> 켜기/끄기 토글 (#45)
         const hitDet = hitTestDetection(startPt.x, startPt.y, canvas, state, pageNumber);
         if (hitDet) {
