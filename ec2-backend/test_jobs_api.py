@@ -5,6 +5,7 @@ test_jobs_api.py
 
 import io
 import logging
+import os
 from pathlib import Path
 import struct
 import sys
@@ -87,6 +88,55 @@ class TestJobsAndSecurity(unittest.TestCase):
         self.assertIn("RRN", codes)
         self.assertIn("PHONE", codes)
         self.assertEqual(body["options"]["rrn_mode"], ["FULL", "BACK_ONLY"])
+
+    def test_cors_preflight_and_untrusted_origin(self):
+        origin = main.cors_origins()[0]
+        headers = {"Origin": origin, "Access-Control-Request-Method": "POST",
+                   "Access-Control-Request-Headers": "Content-Type, X-Client-Id"}
+        url = "/api/v1/jobs"
+        response = self.client.options(url, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["access-control-allow-origin"], origin)
+        self.assertIn("x-client-id", response.headers["access-control-allow-headers"].lower())
+        for changed in ({"Origin": origin + ".invalid"}, {"Access-Control-Request-Method": "PATCH"},
+                        {"Access-Control-Request-Headers": "X-Unapproved"}):
+            response = self.client.options(url, headers={**headers, **changed})
+            self.assertEqual(response.status_code, 400)
+        response = self.client.get("/api/v1/mask-types", headers={"Origin": origin + ".invalid"})
+        self.assertNotIn("access-control-allow-origin", response.headers)
+
+    def test_cors_configuration(self):
+        for value, expected in [
+            ("", ["https://main.dnll8yggcu2wb.amplifyapp.com"]),
+            ("https://test.amplifyapp.com", ["https://test.amplifyapp.com"]),
+        ]:
+            with patch.dict(os.environ, CORS_ALLOW_ORIGINS=value):
+                self.assertEqual(main.cors_origins(), expected)
+        with patch.dict(os.environ, CORS_ALLOW_ORIGINS="*"), self.assertRaises(ValueError):
+            main.cors_origins()
+
+    def test_route_and_query_values_are_private(self):
+        for path in ("/private-test-input", "/api/v1/jobs/private-test-input"):
+            self.client.delete(path + "?private-test-input")
+        logs = "\n".join(self.log_handler.messages)
+        self.assertIn("endpoint=DELETE", logs)
+        self.assertNotIn("private-test-input", logs)
+
+    def test_invalid_files_stop_before_job_creation(self):
+        cases = [(b"", "CORRUPTED_FILE"), (b"%PDF-1.7", "CORRUPTED_FILE"),
+                 (b"\xff\xd8\xff\xd9", "CORRUPTED_FILE"), (b"\x89PNG", "CORRUPTED_FILE"),
+                 (_make_valid_pdf(encrypted=True), "ENCRYPTED_PDF"), (_make_valid_pdf(11), "TOO_MANY_PAGES")]
+        with patch.object(main, "_try_db_create_job") as create, patch.object(main, "invoke_detect_worker") as worker:
+            for data, code in cases:
+                with self.subTest(code=code):
+                    response = self.client.post("/api/v1/jobs", headers={"X-Client-Id": self.VALID_CLIENT_ID},
+                                                files={"file": ("upload", data)})
+                    self.assertEqual((response.status_code, response.json()["error"]["code"]), (422, code))
+            response = self.client.post("/api/v1/jobs", headers={"X-Client-Id": self.VALID_CLIENT_ID,
+                                        "Content-Type": "multipart/form-data"}, content=b"incomplete")
+            self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "CORRUPTED_FILE"))
+            create.assert_not_called()
+            worker.assert_not_called()
 
     def test_spoofed_extension_rejected_with_415_and_no_temp_file(self):
         """위조 확장자(.png지만 실제 내용은 EXE) 업로드 시 415 반환 및 /tmp 미생성 확인 (#30)"""
@@ -198,7 +248,7 @@ class TestJobsAndSecurity(unittest.TestCase):
             "_try_db_create_job",
             side_effect=RuntimeError("SENSITIVE_OCR_TEXT_SHOULD_NOT_APPEAR"),
         ):
-            res = self.client.post(
+            res = TestClient(main.app, raise_server_exceptions=True).post(
                 "/api/v1/jobs",
                 headers={"X-Client-Id": self.VALID_CLIENT_ID},
                 files={"file": ("sensitive_doc.png", io.BytesIO(png_bytes), "image/png")},

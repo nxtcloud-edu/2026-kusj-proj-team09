@@ -62,6 +62,14 @@ if (-not $InstanceId) {
 if (-not $InstanceId -or $InstanceId -eq 'None') { throw "No running instance named $InstanceName." }
 $dns = Invoke-Aws @('ec2', 'describe-instances', '--instance-ids', $InstanceId, '--query', 'Reservations[0].Instances[0].PublicDnsName', '--output', 'text')
 
+if ($keys -ccontains 'DB_SSL_CA') {
+    if ($InstallUnit) { throw 'Install the service unit during application deployment.' }
+    if ($Region -ne 'us-east-1' -or $User -ne 'ec2-user') { throw 'Unexpected team backend target.' }
+    & python (Join-Path $PSScriptRoot '..\ec2\install-team-env.py') $dns --key $KeyPath --env-file $EnvFile
+    if ($LASTEXITCODE -ne 0) { throw 'Team environment installation failed.' }
+    return
+}
+
 $sshOpts = @('-i', $KeyPath, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15', '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR')
 $remoteTmp = "/tmp/kusj-env-" + [guid]::NewGuid().ToString('N')
 
