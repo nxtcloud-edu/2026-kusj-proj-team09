@@ -2,16 +2,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import os
 import uuid
-from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 import db
 from db import check_db_connection, close_pool, init_pool
 from file_validator import FileValidationError, read_and_validate_upload
 from job_history import HistoryApiError, router as history_router
-from lambda_client import invoke_detect_worker
+from lambda_client import LambdaWorkerError, invoke_detect_worker
 from logging_config import (
     log_audit_event,
     reset_audit_context,
@@ -21,10 +21,8 @@ from logging_config import (
 )
 from result_storage import ResultStorageError, router as result_storage_router
 
-load_dotenv()
 setup_sanitized_logging()
 
-# 환경 변수 기반 설정 (W2~W3 연동용)
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 S3_BUCKET = os.getenv("S3_BUCKET", "")
 LAMBDA_FUNCTION_NAME = os.getenv("LAMBDA_FUNCTION_NAME", "")
@@ -249,12 +247,12 @@ async def create_detection_job(
     client_id: str = Depends(require_client_id),
 ):
     """
-    분석용 파일을 메모리에서 검증하고 Mock Lambda 탐지 결과를 반환합니다 (05-api.md 3.3절, #30, #32).
+    분석용 파일을 메모리에서 검증하고 AWS Lambda 탐지 결과를 반환합니다 (05-api.md 3.3절, #30, #32, #36).
     처리 순서:
     1) X-Client-Id 검증 (Depends)
     2) 메모리 내 매직 바이트(%PDF-, \\x89PNG, \\xFF\\xD8\\xFF) 및 4MB 크기 검증
     3) RDS PROCESSING 행 생성
-    4) Lambda DETECT 호출 및 호출 직후 파일 바이트 참조 해제
+    4) Lambda DETECT 동기 호출(us-east-1, RequestResponse) 및 호출 직후 파일 바이트 참조 해제
     5) RDS COMPLETED(실패 시 FAILED + error_code) 갱신 후 201 응답
     """
     try:
@@ -274,13 +272,18 @@ async def create_detection_job(
     validated.file_bytes = b""
 
     try:
-        worker_result = invoke_detect_worker(
+        worker_result = await run_in_threadpool(
+            invoke_detect_worker,
             file_bytes=file_bytes,
             file_type=validated.file_type,
             width=validated.width,
             height=validated.height,
             page_count=validated.page_count,
+            job_id=job_id,
         )
+    except LambdaWorkerError as exc:
+        _try_db_fail_job(job_id=job_id, client_id=client_id, error_code=exc.code)
+        raise AppError(exc.status_code, exc.code, exc.message)
     except AppError as exc:
         _try_db_fail_job(job_id=job_id, client_id=client_id, error_code=exc.code)
         raise

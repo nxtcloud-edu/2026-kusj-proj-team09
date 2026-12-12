@@ -2,6 +2,7 @@ import json
 import os
 import ssl
 import uuid
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
@@ -10,10 +11,13 @@ from dbutils.pooled_db import PooledDB
 from dotenv import load_dotenv
 from pymysql.cursors import DictCursor
 
-load_dotenv()
+def load_backend_environment(backend_dir: Path) -> None:
+    load_dotenv(backend_dir.parent / ".env", interpolate=False)
+    load_dotenv(backend_dir / ".env", interpolate=False)
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-DB_SSL_CA = os.getenv("DB_SSL_CA", "").strip()
+
+load_backend_environment(Path(__file__).resolve().parent)
+
 pool: Optional[PooledDB] = None
 
 # ---------------------------------------------------------------------------
@@ -131,7 +135,11 @@ WHERE job_id = %s
 # ---------------------------------------------------------------------------
 def parse_mysql_url(database_url: str) -> dict[str, Any]:
     """mysql:// 또는 mysql+pymysql:// 형식의 URL을 PyMySQL 접속 인자로 파싱합니다."""
-    parsed = urlparse(database_url)
+    try:
+        parsed = urlparse(database_url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError("Invalid DATABASE_URL host or port.") from None
     if parsed.scheme not in ("mysql", "mysql+pymysql"):
         raise ValueError("DATABASE_URL must use mysql:// or mysql+pymysql:// scheme.")
 
@@ -145,7 +153,7 @@ def parse_mysql_url(database_url: str) -> dict[str, Any]:
 
     return {
         "host": host,
-        "port": parsed.port or 3306,
+        "port": port or 3306,
         "user": user,
         "password": password,
         "database": database,
@@ -154,7 +162,7 @@ def parse_mysql_url(database_url: str) -> dict[str, Any]:
 
 def build_ssl_context(ca_path: Optional[str] = None) -> ssl.SSLContext:
     """TLS 1.2 이상을 강제하는 SSLContext를 생성합니다."""
-    ca = (ca_path if ca_path is not None else DB_SSL_CA).strip()
+    ca = (ca_path if ca_path is not None else os.getenv("DB_SSL_CA", "")).strip()
     if ca:
         ctx = ssl.create_default_context(cafile=ca)
         ctx.verify_mode = ssl.CERT_REQUIRED
@@ -168,9 +176,28 @@ def build_ssl_context(ca_path: Optional[str] = None) -> ssl.SSLContext:
     return ctx
 
 
-def create_mysql_pool(database_url: str, ca_path: Optional[str] = None) -> PooledDB:
+def create_mysql_pool(database_url: str | None = None, ca_path: Optional[str] = None) -> PooledDB:
     """PyMySQL + DBUtils 커넥션 풀을 생성합니다 (SSL 필수, 세션 UTC 고정)."""
-    cfg = parse_mysql_url(database_url)
+    if database_url:
+        cfg = parse_mysql_url(database_url)
+    else:
+        required = ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
+        missing = [key for key in required if not os.getenv(key)]
+        if missing:
+            raise ValueError("Missing database settings: " + ", ".join(missing))
+        try:
+            port = int(os.getenv("DB_PORT") or "3306")
+        except ValueError:
+            raise ValueError("DB_PORT must be an integer between 1 and 65535.") from None
+        if not 1 <= port <= 65535:
+            raise ValueError("DB_PORT must be an integer between 1 and 65535.")
+        cfg = {
+            "host": os.environ["DB_HOST"],
+            "port": port,
+            "user": os.environ["DB_USER"],
+            "password": os.environ["DB_PASSWORD"],
+            "database": os.environ["DB_NAME"],
+        }
     ssl_ctx = build_ssl_context(ca_path)
     return PooledDB(
         creator=pymysql,
@@ -195,8 +222,9 @@ def create_mysql_pool(database_url: str, ca_path: Optional[str] = None) -> Poole
 
 def init_pool() -> None:
     global pool
-    database_url = os.getenv("DATABASE_URL") or DATABASE_URL
-    if database_url and pool is None:
+    database_url = os.getenv("DATABASE_URL")
+    fields = ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME", "DB_PORT")
+    if pool is None and (database_url or any(os.getenv(key) for key in fields)):
         pool = create_mysql_pool(database_url)
 
 
@@ -226,7 +254,7 @@ def check_db_connection() -> bool:
 
 def get_db():
     if pool is None:
-        raise RuntimeError("DATABASE_URL is not configured.")
+        raise RuntimeError("Database connection is not configured.")
     conn = pool.connection()
     try:
         yield conn
