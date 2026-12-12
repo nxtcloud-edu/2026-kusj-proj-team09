@@ -84,7 +84,8 @@ def _detect_image_file(data: bytes) -> dict:
     return {
         "pipeline_mode": MODE_IMAGE,
         "page_count": 1,
-        "pages": [{"page": 1, "mode": MODE_IMAGE, "width": float(width), "height": float(height)}],
+        "pages": [{"page": 1, "mode": MODE_IMAGE, "width": float(width), "height": float(height),
+                   **({"preset": result["preset"]} if result.get("preset") else {})}],
         "detections": [{"page": 1, **d} for d in result["detections"]],
         "text_boxes": [{"page": 1, "polygon": b} for b in result["text_boxes"]],
         "clamp": {"chars": 0},

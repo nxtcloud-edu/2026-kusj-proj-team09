@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 from certificate import certificate_regions
 from code_detector import detect_codes
+from document_fields import recommend, shipping_regions
 from face_detector import detect_faces
 from masking import (
     IMAGE_MARGIN,
@@ -44,9 +45,12 @@ def detect_image(image_bgr: np.ndarray, engine=None, face_detector=None) -> dict
     lines = lines_from_ocr(words)
     try:
         text, boxes = document_from_lines(lines)
+        preset = recommend(text)
         spans = detect_text(text, boxes)
         detections = compute_regions(lines, spans, IMAGE_MARGIN, bounds)
         detections = certificate_regions(boxes, detections, bounds, lines)
+        if preset == "SHIPPING":
+            detections = shipping_regions(boxes, detections)
         text_boxes: list[Polygon] = word_boxes(lines, bounds)
     finally:
         del words, lines
@@ -55,4 +59,4 @@ def detect_image(image_bgr: np.ndarray, engine=None, face_detector=None) -> dict
         {"type": c.type, "kind": c.kind, "source": "CODE", "score": c.confidence, "polygon": c.polygon}
         for c in detect_codes(image_bgr)
     ]
-    return {"width": width, "height": height, "detections": detections, "text_boxes": text_boxes}
+    return {"preset": preset, "width": width, "height": height, "detections": detections, "text_boxes": text_boxes}

@@ -101,8 +101,8 @@ async function waybillScenario(browser, viewport) {
     assert.equal(file.type, "image/png");
     if (failJob) return route.fulfill({status:503,json:{error:{code:"WORKER_ERROR"}}});
     return route.fulfill({json:{job_id:id,file_type:"IMAGE",page_count:1,
-      pages:[{page:1,width:900,height:600}],detections:[
-        {id:"d",type:"PHONE",page:1,polygon:box(139,160,160,30)},
+      pages:[{page:1,width:900,height:600,preset:"SHIPPING"}],detections:[
+        {id:"d",type:"PHONE",page:1,score:0.79,polygon:box(139,160,160,30)},
         {id:"qr",type:"CODE",kind:"QR",page:1,polygon:box(20,20,500,450)},
         {id:"bar",type:"CODE",kind:"BARCODE",page:1,polygon:box(530,350,300,60)}
       ],text_boxes:[],summary:{detected_count:3}}});
@@ -122,7 +122,14 @@ async function waybillScenario(browser, viewport) {
     const qr = page.locator('[data-focus-key="type-QR"]');
     const bar = page.locator('[data-focus-key="type-BARCODE"]');
     const phone = page.locator('[data-focus-key="type-PHONE"]');
+    assert.equal(await page.inputValue("#document-preset"), "SHIPPING");
+    assert.match(await page.textContent("#review-warning"), /확인 필요 1건/);
     await qr.uncheck();
+    await page.click("#apply-preset");
+    await page.waitForSelector('[data-focus-key="type-QR"]:checked');
+    await page.click("#btn-undo");
+    await page.waitForSelector('[data-focus-key="type-QR"]:not(:checked)');
+    assert.equal(posts,1);
     assert.ok(await bar.isChecked());
     const canvas = page.locator("#preview-canvas");
     await canvas.scrollIntoViewIfNeeded();
@@ -297,7 +304,12 @@ async function scenario(browser, viewport) {
     assert.ok(await picker.isDisabled(), "returning visitors must also wait for defaults");
     // Leave the second request unanswered. Local defaults must unlock the first file.
     await chooseFirstFile();
-    assert.ok(await page.locator('#mask-type-grid input[value="LICENSE"]').isChecked());
+    for (const code of ["LICENSE", "MEMBER_ID", "TRACKING"]) {
+      assert.ok(await page.locator('#mask-type-grid input[value="' + code + '"]').isChecked());
+    }
+    for (const code of ["AGE","BODY_INFO","MONEY","OCCUPATION","ORGANIZATION","SCHEDULE"]) {
+      assert.equal(await page.locator('#mask-type-grid input[value="' + code + '"]').isChecked(),false);
+    }
     assert.ok(await page.locator('#mask-type-grid input[value="PHONE"]').isChecked());
     assert.equal(await page.locator('#mask-type-grid input[value="BIRTH_DATE"]').isChecked(),true);
     await capture("file");

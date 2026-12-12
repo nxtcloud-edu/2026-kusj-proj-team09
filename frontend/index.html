@@ -209,6 +209,15 @@
 
         <!-- 우측: 유형별 토글 및 탐지 결과 개별 목록 패널 -->
         <aside class="editor-sidebar" data-panel="types">
+          <div class="preset-box">
+            <label for="document-preset">이 페이지에 추가로 가리기</label>
+            <div class="preset-controls">
+              <select id="document-preset"></select>
+              <button type="button" class="btn" id="apply-preset">추가</button>
+            </div>
+            <small id="preset-info" aria-live="polite"></small>
+            <small id="review-warning" role="status"></small>
+          </div>
           <div class="panel-switch" aria-label="편집 패널 선택" role="group">
             <button class="btn" data-panel="types" aria-controls="type-panel" aria-pressed="true">유형별</button>
             <button class="btn" data-panel="items" aria-controls="item-panel" aria-pressed="false">항목별</button>

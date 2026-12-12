@@ -84,6 +84,8 @@ DB 연결에 실패하면 `503`과 `"status": "degraded"`를 반환합니다.
 
 ### 3.2 `GET /api/v1/mask-types`
 
+아래 응답은 일부 유형만 보여 줍니다. 추가된 유형 중 `MEMBER_ID`와 `TRACKING`은 기본 선택하고, `ORGANIZATION`, `OCCUPATION`, `MONEY`, `AGE`, `BODY_INFO`, `SCHEDULE`은 사용자가 선택하거나 문서 추천을 적용할 때 가립니다.
+
 ```json
 {
   "mask_types": [
@@ -166,6 +168,7 @@ DB 연결에 실패하면 `503`과 `"status": "degraded"`를 반환합니다.
 | 필드 | 설명 |
 | :--- | :--- |
 | `detections` | 모든 유형의 탐지 결과. 칠할지는 브라우저가 유형 선택에 따라 정함 |
+| `pages[].preset` | 선택 필드. [페이지별 추천 코드](06-lambda-contract.md)를 전달하며 분류가 불확실한 페이지에서는 생략합니다. |
 | `detections[].source` | `REGEX`, `ANCHOR`, `NER`, `FACE`, `CODE` |
 | `detections[].kind` | `CODE`의 세부 종류는 `QR` 또는 `BARCODE`. 이전 응답에서 생략된 경우 통합 유형으로 표시 |
 | `detections[].parts.back` | `RRN`에만 있음. 뒷자리 7자리 영역 (`BACK_ONLY` 옵션용) |
