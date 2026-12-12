@@ -34,4 +34,4 @@ Get-Content -Raw -Encoding UTF8 infra/ec2/verify-team-db.py | ssh -o BatchMode=y
 | nginx | 설정 검사 통과. 접근 로그는 IP·시간·메서드·경로·상태·응답 크기·소요 시간을 기록한다. 본문·쿼리·헤더는 접근 로그 형식에서 제외한다. 오류 로그 crit, API 요청/응답 버퍼링 off, proxy_max_temp_file_size 0. |
 | AWS 연동 | 서비스 사용자에게 SafeRole-kusj-dl-18이 적용됐다. kusj-dl-18-detect-worker 호출 권한 DryRun은 204였다. kusj-dl-18-results는 us-east-1, 퍼블릭 액세스 차단 네 항목 활성, 기본 암호화 AES256이었다. |
 
-앱 배포와 실제 /health 검증은 코디네이터의 후속 작업이다.
+이후 앱을 배포하고 Gateway의 /health 응답에서 db_connected=true를 확인했다. [실제 환경 검증 결과](../../docs/qa/deployed.md)
