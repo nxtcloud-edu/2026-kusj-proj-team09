@@ -168,8 +168,9 @@ async function scenario(browser, viewport) {
     assert.ok(await picker.isDisabled(), "returning visitors must also wait for defaults");
     // Leave the second request unanswered. Local defaults must unlock the first file.
     await chooseFirstFile();
+    assert.ok(await page.locator('#mask-type-grid input[value="LICENSE"]').isChecked());
     assert.ok(await page.locator('#mask-type-grid input[value="PHONE"]').isChecked());
-    assert.equal(await page.locator('#mask-type-grid input[value="BIRTH_DATE"]').isChecked(),false);
+    assert.equal(await page.locator('#mask-type-grid input[value="BIRTH_DATE"]').isChecked(),true);
     await capture("file");
     await page.click("#btn-clear-file");
     await capture("upload");
