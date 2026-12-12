@@ -87,6 +87,9 @@ class TestJobsAndSecurity(unittest.TestCase):
         codes = [item["code"] for item in body["mask_types"]]
         self.assertIn("RRN", codes)
         self.assertIn("PHONE", codes)
+        defaults = {item["code"] for item in body["mask_types"] if item["default_selected"]}
+        self.assertIn("LICENSE", defaults)
+        self.assertIn("BIRTH_DATE", defaults)
         self.assertEqual(body["options"]["rrn_mode"], ["FULL", "BACK_ONLY"])
 
     def test_cors_preflight_and_untrusted_origin(self):

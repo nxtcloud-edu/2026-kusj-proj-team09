@@ -71,10 +71,11 @@ export async function fetchMaskTypes() {
     { code: "PHONE", label: "전화번호", default_selected: true },
     { code: "EMAIL", label: "이메일", default_selected: true },
     { code: "CARD", label: "카드번호", default_selected: true },
+    { code: "LICENSE", label: "운전면허번호·암호일련번호", default_selected: true },
     { code: "ACCOUNT", label: "계좌번호", default_selected: true },
     { code: "NAME", label: "이름", default_selected: true },
     { code: "ADDRESS", label: "주소", default_selected: true },
-    { code: "BIRTH_DATE", label: "생년월일", default_selected: false },
+    { code: "BIRTH_DATE", label: "생년월일", default_selected: true },
     { code: "FACE", label: "얼굴 사진", default_selected: true },
     { code: "CODE", label: "QR / 바코드", default_selected: true },
   ];

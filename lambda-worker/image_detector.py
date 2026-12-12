@@ -7,6 +7,7 @@ PDF 스캔 페이지도 200 DPI로 래스터한 이미지를 이 함수에 넣�
 from __future__ import annotations
 
 import numpy as np
+from certificate import certificate_regions
 from code_detector import detect_codes
 from face_detector import detect_faces
 from masking import (
@@ -45,6 +46,7 @@ def detect_image(image_bgr: np.ndarray, engine=None, face_detector=None) -> dict
         text, boxes = document_from_lines(lines)
         spans = detect_text(text, boxes)
         detections = compute_regions(lines, spans, IMAGE_MARGIN, bounds)
+        detections = certificate_regions(boxes, detections, bounds)
         text_boxes: list[Polygon] = word_boxes(lines, bounds)
     finally:
         del words, lines
