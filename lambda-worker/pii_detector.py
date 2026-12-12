@@ -275,6 +275,8 @@ def _value_ok(type_: str, value: str) -> bool:
     """값이 해당 유형답게 생겼는지. 라벨 뒤에 엉뚱한 문구가 와도 걸러낸다."""
     digits = sum(ch.isdigit() for ch in value)
     if type_ == "NAME":
+        if "".join(value.split()) in {"출생연월일", "출생년월일", "생년월일", "주민등록번호"}:
+            return False
         return 2 <= len(value) <= 20 and digits == 0
     if type_ == "ADDRESS":
         return len(value) >= 4

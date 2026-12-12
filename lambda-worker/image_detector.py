@@ -46,7 +46,7 @@ def detect_image(image_bgr: np.ndarray, engine=None, face_detector=None) -> dict
         text, boxes = document_from_lines(lines)
         spans = detect_text(text, boxes)
         detections = compute_regions(lines, spans, IMAGE_MARGIN, bounds)
-        detections = certificate_regions(boxes, detections, bounds)
+        detections = certificate_regions(boxes, detections, bounds, lines)
         text_boxes: list[Polygon] = word_boxes(lines, bounds)
     finally:
         del words, lines

@@ -3,16 +3,41 @@
 import re
 from statistics import median
 
+from masking import TextLine
 from pii_detector import TextBox, _geometry
 
 
+def _split_merged_dates(boxes: list[TextBox], lines: list[TextLine]) -> list[TextBox]:
+    """표 위치 추정에만 사용할 성명·생년월일 박스를 연도의 첫 글자에서 나눈다."""
+    result = []
+    for box, line in zip(boxes, lines, strict=True):
+        year = re.search(r"(?<!\d)(?:19|20)\d{2}(?:년|\d{4})", box.text)
+        if not year or not box.text[: year.start()].strip():
+            result.append(box)
+            continue
+        i = year.start()
+        char = line.chars[i]
+        if not char:
+            result.append(box)
+            continue
+        tl, tr, br, bl = box.polygon
+        result.append(TextBox(box.text[:i], [tl, char[0], char[3], bl], box.offset))
+        result.append(TextBox(box.text[i:], [char[0], tr, br, char[3]], box.offset + i))
+    return result
+
+
 def certificate_regions(
-    boxes: list[TextBox], detections: list[dict], bounds: tuple[float, float]
+    boxes: list[TextBox],
+    detections: list[dict],
+    bounds: tuple[float, float],
+    lines: list[TextLine] | None = None,
 ) -> list[dict]:
     if not any(re.fullmatch(r"가족관계.명서", "".join(b.text.split())) for b in boxes):
         return detections
 
-    # 병합되지 않은 셀로 열 경계를 추정한다. 제목, 연도, 번호 패턴이 함께 있어야 한다.
+    if lines is not None:
+        boxes = _split_merged_dates(boxes, lines)
+    # 분리된 셀로 열 경계를 추정한다. 제목, 연도, 번호 패턴이 함께 있어야 한다.
     dates, numbers, rows = [], [], []
     for b in boxes:
         value = "".join(b.text.split())
