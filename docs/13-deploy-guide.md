@@ -1,234 +1,108 @@
-# 13. 배포 가이드
+# 13. 수정한 코드 재배포하기
 
-프론트, 백엔드, Lambda를 처음 배포하는 사람을 위한 안내입니다. 아래 명령은 복사해서 그대로 실행할 수 있게 적었습니다. 모든 명령은 **레포 폴더 맨 위**(`infra/`가 보이는 곳)의 PowerShell에서 실행합니다.
+모든 명령은 **저장소 루트**(`infra/`, `frontend/`가 보이는 폴더)의 Windows PowerShell에서 실행합니다. 기존 팀 환경은 AWS `us-east-1`을 사용합니다. 새 개발 PC이거나 서버 환경 변수를 바꾸는 경우 아래의 **처음 준비할 때**를 먼저 확인하세요.
 
-> 구성은 [03. 시스템 아키텍처](./03-architecture.md), 계정 제약은 [10. 해커톤 AWS 제한 사항](./10-hackathon-aws-constraints.md)을 참고하세요.
+## 코드 수정 후 재배포
 
-## 1. 준비물
-
-| 준비물 | 확인 명령 | 비고 |
-| :--- | :--- | :--- |
-| Windows PowerShell 5.1 이상 | `$PSVersionTable.PSVersion` | Windows 10 이상 기본 포함 |
-| AWS CLI v2 | `aws --version` | 없으면 [설치 안내](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) |
-| OpenSSH 클라이언트 (`ssh`, `scp`) | `ssh -V` | Windows 10 이상 기본 포함 |
-| `tar` | `tar --version` | Windows 10 이상 기본 포함 |
-| AWS 자격 증명 | `aws sts get-caller-identity` | 아래 1.1 |
-| SSH 키 `kusj-dl-18-key.pem` | `Test-Path "$env:USERPROFILE\.ssh\kusj-dl-18-key.pem"` | 아래 1.2 |
-
-### 1.1 AWS 자격 증명
-
-팀장에게 받은 `kusj-dl-18` 사용자의 자격 증명으로 설정합니다. **이 레포에는 키 값이 없고 앞으로도 넣지 않습니다.** 받는 방법은 팀이 정합니다.
+아래에서 수정한 대상의 **한 줄만** 실행합니다. 각 명령 끝에 `-WhatIf`를 붙이면 빌드·업로드·재시작 전에 실행 계획을 볼 수 있습니다.
 
 ```powershell
-aws configure
-# AWS Access Key ID / Secret Access Key: 팀장에게 받은 값
-# Default region name: us-east-1
-# Default output format: json
-aws sts get-caller-identity --query Arn --output text
+# frontend/ 수정 → Amplify
+.\infra\scripts\deploy.ps1 -Target frontend
+
+# ec2-backend/ 수정 → EC2에 복사하고 kusj-backend 재시작
+.\infra\scripts\deploy.ps1 -Target backend
+
+# lambda-worker/ 코드·모델·의존성 수정 → 새 ARM64 zip 빌드 후 함수 갱신
+.\infra\scripts\deploy.ps1 -Target lambda -BuildLambda
+
+# 세 구성 요소를 함께 배포 → Lambda, 백엔드, 프론트 순서
+.\infra\scripts\deploy.ps1 -Target all -BuildLambda
 ```
-
-마지막 명령이 `.../user/kusj-dl-18`로 끝나면 됩니다. 이 계정은 리전 `us-east-1`만 쓸 수 있고, 모든 스크립트가 `--region us-east-1`을 직접 붙입니다.
-
-### 1.2 SSH 키
-
-키 파일(`kusj-dl-18-key.pem`)도 팀장에게 받습니다. **OneDrive나 레포 폴더에 두지 말고** 아래처럼 사용자 폴더로 복사한 뒤 현재 사용자만 읽게 합니다. 이 권한을 안 맞추면 `ssh`가 `UNPROTECTED PRIVATE KEY FILE` 오류로 거부합니다.
 
 ```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh" | Out-Null
-Copy-Item -LiteralPath "<받은 키 파일 경로>\kusj-dl-18-key.pem" "$env:USERPROFILE\.ssh\kusj-dl-18-key.pem"
-icacls "$env:USERPROFILE\.ssh\kusj-dl-18-key.pem" /inheritance:r
-icacls "$env:USERPROFILE\.ssh\kusj-dl-18-key.pem" /grant:r "$($env:USERNAME):(R)"
+# 전체 배포 미리 보기
+.\infra\scripts\deploy.ps1 -Target all -BuildLambda -WhatIf
 ```
 
-키 내용을 채팅, 이슈, 레포, 로그에 붙이지 않습니다.
+Lambda 빌드에는 루트 `.venv`와 `lambda-worker/models/`의 NER·얼굴·OCR 모델이 필요합니다. 이미 검증한 zip을 올리려면 `-BuildLambda` 대신 `-ZipPath <zip경로>`를 사용하세요. 전체 배포 도중 실패하면 앞에서 완료한 단계는 그대로 적용됩니다. [Lambda 빌드 준비](../lambda-worker/README.md)
 
-### 1.3 EC2 접속 허용 (SSH 22번 포트)
-
-EC2의 22번 포트는 등록된 공인 IP에서만 열려 있습니다. 집, 학교처럼 IP가 바뀌면 접속이 막히므로(`Connection timed out`) 현재 IP를 추가합니다.
+## 배포 결과 확인
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/setup-security-groups.ps1
+.\infra\scripts\status.ps1
+Invoke-RestMethod 'https://mgzull8te6.execute-api.us-east-1.amazonaws.com/health'
 ```
 
-### 1.4 스크립트 실행 정책
+- **백엔드(#38)**는 API Gateway의 `/health`가 HTTP 200이고 본문에 `{"status":"ok","db_connected":true}`가 있어야 합니다. `"stub":true`는 Nginx의 임시 응답입니다. `db_connected:false`는 FastAPI가 DB에 연결하지 못한 상태입니다.
+- **프론트**는 Amplify 사이트를 새로 고침하고 변경한 화면과 API 요청을 확인합니다. 브라우저 개발자 도구의 Network 탭에서 API 요청 주소가 `frontend/config.js`의 Gateway 주소와 `/api/v1`을 사용하는지 확인하세요. [운영 프론트](https://main.dnll8yggcu2wb.amplifyapp.com)
+- **Lambda**는 상태 출력에서 `kusj-dl-18-detect-worker`의 코드 해시를 배포한 zip과 대조하고, 프론트에서 합성 테스트 파일 한 건으로 탐지 결과를 확인합니다.
 
-`이 시스템에서 스크립트를 실행할 수 없으므로 ... 로드할 수 없습니다` 오류가 나면 실행 정책이 막는 것입니다. 이 문서의 명령은 모두 `-ExecutionPolicy Bypass`를 붙여서, 시스템 설정을 바꾸지 않고 그 실행에만 적용합니다.
+## 처음 준비할 때
 
-### 1.5 처음 점검
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/status.ps1
-```
-
-EC2, API Gateway, Amplify, Lambda 상태가 나오면 준비가 끝난 것입니다(비밀 값은 출력되지 않습니다).
-
-## 2. 한눈에 보기
-
-| 구성 요소 | 배포 명령 | 결과 |
-| :--- | :--- | :--- |
-| 프론트 (Amplify) | `powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target frontend` | `https://main.dnll8yggcu2wb.amplifyapp.com` |
-| 백엔드 (EC2) | `powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target backend` | `https://mgzull8te6.execute-api.us-east-1.amazonaws.com/health` |
-| Lambda 워커 | `powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target lambda -BuildLambda` | 함수 `kusj-dl-18-detect-worker`의 `CodeSha256`이 바뀜 |
-| 전부 | `powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target all -BuildLambda` | Lambda, 백엔드, 프론트 순서. 한 단계가 실패하면 거기서 멈춤 |
-| 상태 보기 | `powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/status.ps1` | 한 화면 요약 |
-| 미리 보기 | 위 `deploy.ps1` 명령 끝에 `-WhatIf` | 아무것도 바꾸지 않고 계획만 출력 |
-
-처음 하는 사람은 먼저 `-WhatIf`로 무엇이 실행되는지 보세요.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target all -WhatIf
-```
-
-> 이 계정은 팀원이 같이 씁니다. `deploy.ps1 -Target lambda`와 `-Target frontend`는 지금 운영 중인 함수와 사이트를 **덮어씁니다.** 다른 사람이 쓰는 중인지 확인하고 실행하세요.
-
-## 3. 프론트 배포
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target frontend
-```
-
-- 기본 폴더는 `frontend/`입니다. 다른 폴더는 `-FrontendFolder <폴더>`로 지정합니다. 폴더 맨 위에 `index.html`이 있어야 합니다.
-- 내부 순서: 폴더를 zip으로 묶음 → Amplify에 업로드 → 배포 완료까지 대기 → URL 출력.
-- 결과 URL은 항상 `https://main.dnll8yggcu2wb.amplifyapp.com`입니다. 같은 명령을 다시 실행하면 재배포됩니다. 보통 15초 안에 끝납니다.
-- Amplify 앱(`dnll8yggcu2wb`)은 삭제 권한이 없어서 새로 만들지 않고 이 앱을 계속 씁니다.
-
-### 3.1 프론트가 API 주소를 얻는 방법
-
-프론트는 **API Gateway의 전체 주소를 직접** 호출합니다. 주소는 `frontend/config.js` 한 곳에 있습니다.
-
-```js
-window.APP_CONFIG = { API_BASE_URL: "https://mgzull8te6.execute-api.us-east-1.amazonaws.com/api/v1" };
-```
-
-- `frontend/index.html`이 앱 스크립트보다 먼저 `config.js`를 읽고, `frontend/js/api.js`가 `window.APP_CONFIG.API_BASE_URL`을 `API_BASE_URL`로 씁니다.
-- **API Gateway 주소는 EC2를 중지했다가 시작해도 바뀌지 않습니다.** 바뀌는 것은 EC2의 공인 IP뿐이고, 그건 `update-api-integration.ps1`이 API Gateway 안쪽 연결만 고칩니다. 그래서 `config.js`는 EC2 때문에 고칠 일이 없습니다.
-- 로컬에서 같은 출처로 띄워 개발할 때는 `config.js`를 지우거나 비우면 `api.js`가 상대 경로 `/api/v1`로 돌아갑니다.
-- `config.js`에는 비밀 값을 넣지 않습니다(API 주소는 공개 주소입니다).
-- 다른 도메인에서 호출하므로 **CORS**를 씁니다. API Gateway는 허용 Origin이 `https://main.dnll8yggcu2wb.amplifyapp.com` 하나, 메서드 `GET, POST, DELETE, OPTIONS`, 헤더 `Content-Type, X-Client-Id`입니다. 프론트가 이 범위를 벗어나는 메서드나 커스텀 헤더를 새로 보내면 브라우저가 프리플라이트에서 막습니다. 새 헤더가 필요하면 인프라 담당에게 알려 주세요.
-- 결과물 보관의 S3 업로드(Presigned POST)는 브라우저가 S3로 직접 보내며 S3 CORS(허용 Origin 같은 도메인, `POST`)를 씁니다.
-- 참고: Amplify 200 rewrite(`/api/<*>` 프록시)도 시험했습니다(GET, 4MB POST, 29초 응답 통과, 시험 뒤 원복). 프론트가 전체 주소를 쓰기로 해서 **채택하지 않았고** 앱에는 규칙이 없습니다.
-## 4. 백엔드 배포 (EC2)
-
-### 4.1 환경 변수 파일 만들기 (처음 한 번)
-
-DB 비밀번호 같은 값은 레포에 없고 Secrets Manager도 못 씁니다. 로컬 파일을 EC2로 올립니다.
-
-```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.kusj" | Out-Null
-Copy-Item infra/ec2/backend.env.example "$env:USERPROFILE\.kusj\backend.env"
-notepad "$env:USERPROFILE\.kusj\backend.env"
-```
-
-- `KEY=값` 한 줄씩. 따옴표와 `export`는 쓰지 않습니다. 키 목록은 `infra/ec2/backend.env.example`에 있습니다.
-- 값(특히 `DATABASE_URL`의 비밀번호)은 팀 안의 안전한 경로로 받습니다. 이슈, PR, 채팅에 쓰지 않습니다.
-- 올리기:
-
-  ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/push-backend-env.ps1 -InstallUnit
-  ```
-
-  EC2에 `/etc/kusj/backend.env`가 `root:kusj 640`으로 생기고 키 이름만 출력됩니다. `DATABASE_URL`이 비어 있으면 중단합니다.
-
-### 4.2 코드 올리기
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target backend
-# 다른 폴더의 백엔드를 올릴 때
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy-backend.ps1 -SourceDir C:\work\my-backend
-```
-
-폴더 맨 위에 `main.py`(`app` 객체)와 `requirements.txt`가 있어야 합니다. 스크립트가 하는 일:
-
-1. SSH로 접속 확인 → `.env`, `.venv`, `__pycache__`, `tests`, `.git`을 뺀 파일을 묶어 업로드.
-2. 직전 버전을 `/opt/kusj/backend.prev`에 하나 보관하고 `/opt/kusj/backend`를 교체.
-3. EC2의 시스템 Python 3.12로 가상환경(`/opt/kusj/venv`)을 만들고 `pip install -r requirements.txt`.
-4. systemd 단위(`infra/ec2/kusj-backend.service`)를 설치(바뀐 경우만)하고 `kusj-backend`를 재시작.
-5. EC2 안의 `127.0.0.1:8000/health`와 API Gateway `/health`를 확인. 백엔드가 응답하면 Nginx의 `/health`를 임시 응답에서 백엔드 프록시로 바꿉니다.
-
-`/health`가 정상이 아니어도(예: `.env`가 없음, DB에 연결 못 함) **배포는 성공으로 칩니다.** 대신 서비스 상태와 서비스 로그 마지막 30줄(비밀번호, 접속 문자열은 `***`로 가림)을 출력하니 그 원인을 고치고 다시 실행하세요. 서비스가 계속 죽으면 systemd가 2분 안에 5번 시작에 실패한 뒤 재시작을 멈춥니다(무한 반복하지 않음). `.env`가 없으면 시작하지 않고 안내만 출력합니다.
-
-> 지금의 `ec2-backend/`는 PostgreSQL을 전제로 해서 DB 연결이 되기 전까지 `/health`가 정상이 아닐 수 있습니다(MySQL 전환은 #69).
-
-### 4.3 로그 보기, 재시작, 되돌리기
-
-```powershell
-# 접속 정보(DNS) 확인
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/status.ps1
-# 서비스 로그 마지막 50줄 (<DNS>는 위 출력의 public DNS)
-ssh -i "$env:USERPROFILE\.ssh\kusj-dl-18-key.pem" ec2-user@<DNS> "sudo journalctl -u kusj-backend -n 50 --no-pager"
-# Nginx 접속 로그 (본문과 쿼리 문자열은 남지 않음)
-ssh -i "$env:USERPROFILE\.ssh\kusj-dl-18-key.pem" ec2-user@<DNS> "sudo tail -n 20 /var/log/nginx/access.log"
-# 재시작
-ssh -i "$env:USERPROFILE\.ssh\kusj-dl-18-key.pem" ec2-user@<DNS> "sudo systemctl restart kusj-backend"
-# 직전 버전으로 되돌리기
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy-backend.ps1 -Rollback
-# 백엔드를 내리고 Nginx를 임시 /health 응답으로 되돌리기
-powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy-backend.ps1 -Stop
-```
-
-`-Rollback`은 코드만 되돌리고 의존성은 다시 설치합니다.
-
-## 5. Lambda 배포
-
-zip 방식입니다(컨테이너 이미지와 레이어는 쓸 수 없음).
-
-1. 빌드. 레포 `.venv`와 모델 파일이 먼저 필요합니다([lambda-worker/README.md](../lambda-worker/README.md)).
+1. **개발 PC**에 Windows PowerShell 5.1 이상, `aws login`을 지원하는 AWS CLI v2, Python, OpenSSH(`ssh`, `scp`), `tar`, `curl.exe`를 준비합니다. 스크립트 실행 정책 오류가 나면 현재 PowerShell 세션에만 `Set-ExecutionPolicy -Scope Process Bypass`를 적용합니다.
+2. **AWS 로그인**은 아래 명령으로 브라우저에서 팀 계정 인증을 마칩니다. 두 번째 명령으로 배포 계정을 확인합니다. 세션이 만료되면 다시 로그인하세요.
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_lambda_zip.ps1
+   aws login --region us-east-1
+   aws sts get-caller-identity --region us-east-1 --query Arn --output text
    ```
 
-   결과: `lambda-worker/build/lambda-worker.zip`(커밋하지 않음). 압축 해제 250MB를 넘으면 zip을 만들지 않고 패키지별 크기를 출력합니다.
-2. 배포.
+3. **SSH**는 팀에서 전달받은 개인 키를 `$env:USERPROFILE\.ssh\kusj-dl-18-key.pem`에 두고 현재 사용자만 읽도록 설정합니다. `status.ps1`에서 EC2가 `running`인지 확인한 뒤 출력된 public DNS로 접속을 점검합니다. 백엔드를 포함한 드라이런도 키와 EC2 조회 권한이 필요할 수 있습니다.
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target lambda
-   # 빌드까지 한 번에
-   powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target lambda -BuildLambda
-   # 다른 zip
-   powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/deploy.ps1 -Target lambda -ZipPath C:\work\worker.zip
+   $key = "$env:USERPROFILE\.ssh\kusj-dl-18-key.pem"
+   icacls $key /inheritance:r
+   icacls $key /grant:r "$($env:USERNAME):(R)"
+   $ec2Dns = Read-Host 'status.ps1에 표시된 EC2 public DNS'
+   ssh -i $key "ec2-user@$ec2Dns" 'systemctl is-active kusj-backend'
    ```
 
-- zip이 50MB 이하이면 직접, 초과하면 결과 버킷(`lambda-deploy/` 접두사)을 거쳐 올리고 배포 후 지웁니다.
-- 압축 해제 크기가 250MB(`262,144,000` 바이트)를 넘으면 큰 항목 10개를 보여 주며 거부합니다.
-- 함수를 **새로 만든 직후 약 1분**은 수정·호출이 `AccessDenied`로 거부됩니다(태그가 붙기 전). 스크립트가 10초 간격으로 최대 12번 재시도하니 기다리면 됩니다.
-- 함수 설정 확인: `status.ps1`(코드 해시, 메모리, 타임아웃, 환경 변수 키 이름).
+### 공유 MySQL과 서버 환경 파일 (#5 · #9)
 
-## 6. 흔한 문제
+기존 팀 EC2에는 DB 환경 파일과 RDS CA가 설치되어 있고 서비스 계정의 TLS 접속도 검증했습니다. **코드만 재배포할 때는 위의 대상별 명령만 실행하세요.** 새 개발 PC에서도 기존 서버를 재배포하는 데에는 환경 파일 생성이나 업로드가 필요하지 않습니다. [공유 DB 검증 기록](../infra/docs/5-shared-mysql.md)
 
-| 증상 | 원인과 해결 |
-| :--- | :--- |
-| `스크립트를 실행할 수 없습니다` / `running scripts is disabled` | 실행 정책. 명령에 `-ExecutionPolicy Bypass`를 붙입니다(1.4). |
-| `ssh`가 `UNPROTECTED PRIVATE KEY FILE` 또는 `Permission denied (publickey)` | 키 권한을 다시 맞춥니다(1.2의 `icacls` 두 줄). 키가 `kusj-dl-18-key.pem`인지 확인합니다. |
-| `ssh`가 `Connection timed out` | 내 공인 IP가 22번 포트에 등록되지 않았습니다. 1.3을 실행합니다. EC2가 중지됐다면 `status.ps1`에서 확인합니다. |
-| EC2를 중지했다가 시작한 뒤 API가 `503`/`500` | 공인 IP가 바뀌어 API Gateway가 옛 주소를 봅니다. `powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/update-api-integration.ps1`을 한 번 실행합니다(`status.ps1`이 불일치를 알려 줍니다). `reboot`는 IP가 안 바뀝니다. |
-| 요청이 약 30초에 `503 {"message":"Service Unavailable"}` | API Gateway 통합 타임아웃 30초(504 아님). 백엔드가 직접 내는 `WORKER_TIMEOUT`은 `504`입니다. 처리 시간을 줄이거나 쪽수를 줄입니다. |
-| 브라우저에서 CORS 오류 | 개발자 도구 Network 탭에서 실패한 요청의 **Origin**과 요청 헤더를 봅니다. 허용 Origin은 `https://main.dnll8yggcu2wb.amplifyapp.com` 하나(로컬 `localhost`는 허용되지 않음)이고, 허용 메서드는 `GET, POST, DELETE, OPTIONS`, 허용 헤더는 `Content-Type, X-Client-Id`뿐입니다. 이 밖의 메서드나 헤더(`Authorization` 등)를 보내면 막힙니다. 요청이 `/api/v1`로 상대 경로로 가고 있다면 `frontend/config.js`가 로드되지 않은 것입니다. Origin 주소를 바꿔야 하면 `setup-api-gateway.ps1 -Origin`, S3는 `set-results-cors.ps1 -Origin`. |
-| `413 Request Entity Too Large` | Nginx 본문 한도 5MB(`client_max_body_size`)를 넘었습니다. 서버로 보내는 파일은 4MB 이하여야 합니다. |
-| `AccessDenied`, `UnauthorizedOperation`, `explicit deny ... ControlOnlyOwnResources` | 만든 지 1분 안의 리소스이거나, 이 계정에 권한이 없는 동작입니다. 1분 뒤 다시 하고, 계속되면 오류의 정책 이름을 적어 팀에 알립니다(우회하지 않습니다). |
-| zip이 `250MB 한도`를 넘는다고 거부됨 | 큰 항목 목록에서 불필요한 패키지를 뺍니다. 레이어는 삭제 권한이 없어 만들지 않습니다. |
-| `deploy-backend.ps1`가 `.env`가 없다고 경고하고 서비스를 시작하지 않음 | 4.1의 `push-backend-env.ps1`을 실행한 뒤 다시 배포합니다. |
-| `/health`가 `502` | Nginx는 살아 있고 백엔드(`127.0.0.1:8000`)가 응답하지 않습니다. 4.3의 로그를 봅니다. 백엔드 배포 전에는 Nginx의 임시 `/health`(`{"status":"ok","stub":true}`)가 `200`을 줍니다. |
-| `pip install` 실패 | 출력된 마지막 20줄의 패키지를 확인합니다. EC2 Python은 3.12이고 `x86_64`입니다. |
+서버 환경을 처음 설치하는 경우에는 저장소 루트의 비공개 `.env`에 아래 네 항목을 준비합니다. `DB_HOST`는 팀의 `us-east-1` RDS DNS 이름이고, DB 이름은 `db_18`입니다. 각 값을 한 줄에 따옴표나 URL 인코딩 없이 입력합니다. 실제 값은 Git, 명령행, 이슈 및 로그에서 제외합니다.
 
-## 7. 비용과 정리
+```dotenv
+DB_HOST=<공유 RDS 엔드포인트 DNS>
+DB_USER=<팀 DB 사용자>
+DB_PASSWORD=<팀 DB 비밀번호>
+DB_NAME=db_18
+```
 
-- EC2 `kusj-dl-18-api`는 자동 종료 타이머를 꺼 두어 **켜 두면 계속 과금됩니다.** 며칠 동안 안 쓸 때는 직접 중지합니다.
+팀이 확인한 SSH 호스트 키가 로컬 `known_hosts`에 등록되어 있고, EC2의 `/etc/kusj`가 `root:kusj 750`으로 준비됐는지 확인합니다. 저장소 루트에서 다음 순서로 실행합니다.
 
-  ```powershell
-  aws ec2 stop-instances --region us-east-1 --instance-ids i-024cd28c383781dac
-  ```
+```powershell
+.\infra\ec2\new-team-env.ps1 -SourceEnv .env
+.\infra\scripts\push-backend-env.ps1 -InstanceId i-024cd28c383781dac
+```
 
-  다시 쓸 때는 시작하고 **IP가 바뀌므로 통합 주소를 갱신**합니다.
+1. 생성기는 사용자명·비밀번호를 인코딩해 `DATABASE_URL`을 조립하고, 현재 Windows 사용자만 읽을 수 있는 `%USERPROFILE%\.kusj\backend.env`에 운영 설정과 함께 저장합니다. 이미 파일이 있으면 생성을 중단합니다.
+2. 설치기는 SSH 표준 입력으로 환경 파일을 전달하고 EC2에서 공식 리전 CA를 받습니다. systemd가 읽는 파일은 `/etc/kusj/backend.env`이고 인증서 경로는 `DB_SSL_CA=/etc/kusj/us-east-1-bundle.pem`입니다. 두 파일 모두 `root:kusj 640`으로 설치합니다. 이후 백엔드 배포 명령이 서비스 유닛 설치와 재시작을 담당합니다.
+3. **설정을 바꿀 때** 기존 서버 파일과 내용이 다르면 설치기가 교체 전에 중단합니다. 기존 파일을 보존하고 담당자와 변경 대상·복구본을 확인한 뒤 교체하세요. 변경 뒤에는 서비스 계정으로 TLS 접속을 재검증하고 백엔드를 재시작한 후 Gateway의 `/health`를 확인합니다. [환경 설치 및 읽기 전용 DB 검증 명령](../infra/docs/9-env-injection.md)
 
-  ```powershell
-  aws ec2 start-instances --region us-east-1 --instance-ids i-024cd28c383781dac
-  aws ec2 wait instance-status-ok --region us-east-1 --instance-ids i-024cd28c383781dac
-  powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/update-api-integration.ps1
-  powershell -NoProfile -ExecutionPolicy Bypass -File infra/scripts/status.ps1
-  ```
+DB 연결 확인 후 합성 파일로 작업 이력까지 점검하세요. 이력이 실패하면 `db_18`의 테이블과 팀 계정 권한을 확인합니다. [테이블 정의](../ec2-backend/schema.sql) · [백엔드 테스트와 검증 범위](./39-backend-tests.md)
 
-  시작 후 상태 검사 통과까지 약 4분 걸립니다(실측 262초).
-- 중지해도 볼륨 요금은 남습니다. 서비스를 완전히 정리하는 명령은 각 이슈 문서(`infra/docs/`)의 "정리" 항목에 있습니다.
-- Lambda는 호출한 만큼만 과금됩니다. Amplify, API Gateway는 사용량 기반입니다.
-- 이 계정은 팀원이 함께 쓰므로 `kusj-dl-18`로 시작하지 않는 리소스(다른 팀 것)는 건드리지 않습니다.
+## 실패 원인 찾기
+
+| 증상 | 확인할 곳과 조치 |
+| --- | --- |
+| AWS 세션 만료 또는 `AccessDenied` | `aws login --region us-east-1` 후 호출 계정과 대상 리전을 확인합니다. |
+| SSH `Permission denied (publickey)` 또는 시간 초과 | 키 경로와 ACL, EC2 실행 상태를 확인합니다. 접속 장소가 바뀌었다면 현재 공인 IP의 TCP 22 접근 허용 여부를 팀 인프라 담당자와 확인합니다. |
+| EC2 중지·시작 후 Gateway가 502/503 | `status.ps1`이 표시한 EC2 DNS와 Gateway 통합 주소가 다르면 `.\infra\scripts\update-api-integration.ps1`을 실행한 뒤 다시 확인합니다. |
+| `stub:true`, 502 또는 `db_connected:false` | SSH에서 `systemctl is-active kusj-backend`와 `curl -s http://127.0.0.1:8000/health`를 확인합니다. 서비스 시작 실패는 `sudo journalctl -u kusj-backend -n 30 --no-pager`로 확인합니다. 서버 환경 파일의 DB 이름·자격 증명, TCP 3306 연결, CA 경로와 읽기 권한을 점검하고 백엔드를 다시 배포합니다. |
+| 브라우저에서만 CORS 오류 | Network 탭에서 실패한 요청의 목적지를 봅니다. Gateway의 허용 Origin은 운영 Amplify 주소이며 메서드는 `GET, POST, DELETE, OPTIONS`, 헤더는 `Content-Type, X-Client-Id`입니다. 결과 파일 업로드는 S3의 별도 CORS 규칙(`POST`)을 사용합니다. 도메인을 바꾸면 `setup-api-gateway.ps1 -Origin`과 `set-results-cors.ps1 -Origin`에 같은 새 HTTPS Origin을 전달하고 서버 환경 설정도 맞춥니다. |
+| Lambda 빌드 실패 | 누락된 모델 또는 ARM64 휠을 빌드 출력에서 확인합니다. 압축 해제 한도는 250 MiB이므로 크기 초과 시 출력된 패키지별 크기를 확인합니다. |
+
+## 직전 배포로 복구
+
+- **백엔드**는 아래 명령으로 EC2의 직전 코드(`/opt/kusj/backend.prev`)를 복구합니다. 환경 변수나 CA도 변경했다면 정상 동작했던 설정을 별도로 복구하세요.
+- **프론트**는 정상 버전의 `frontend/`를 준비해 `deploy.ps1 -Target frontend -FrontendFolder <폴더>`로 올립니다. **Lambda**는 보관한 정상 zip을 `deploy.ps1 -Target lambda -ZipPath <zip경로>`로 올립니다. 두 명령의 스크립트 경로는 모두 `.\infra\scripts\deploy.ps1`입니다.
+
+```powershell
+.\infra\scripts\deploy-backend.ps1 -Rollback
+.\infra\scripts\status.ps1
+```
+
+복구 뒤에는 같은 `/health` 본문과 변경 대상의 기능을 다시 확인합니다.
