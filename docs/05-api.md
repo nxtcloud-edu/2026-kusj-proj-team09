@@ -167,6 +167,7 @@ DB 연결에 실패하면 `503`과 `"status": "degraded"`를 반환합니다.
 | :--- | :--- |
 | `detections` | 모든 유형의 탐지 결과. 칠할지는 브라우저가 유형 선택에 따라 정함 |
 | `detections[].source` | `REGEX`, `ANCHOR`, `NER`, `FACE`, `CODE` |
+| `detections[].kind` | `CODE`의 세부 종류는 `QR` 또는 `BARCODE`. 이전 응답에서 생략된 경우 통합 유형으로 표시 |
 | `detections[].parts.back` | `RRN`에만 있음. 뒷자리 7자리 영역 (`BACK_ONLY` 옵션용) |
 | `text_boxes` | 반자동 보정용 단어 단위 텍스트 박스 좌표. **텍스트 내용은 포함하지 않음** |
 

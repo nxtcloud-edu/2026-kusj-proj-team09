@@ -16,6 +16,7 @@ import { consumeWaybillIntent } from "./waybill.js";
 import { prepareAnalysisPayload } from "./file-processor.js";
 import { fetchMaskTypes, postDetectionJob } from "./api.js";
 import {
+  detectionGroup,
   getPageDetections,
   isDetectionActive,
   loadPdfDocument,
@@ -200,7 +201,7 @@ function updateUndoRedoButtons() {
 async function renderUploadMaskTypes() {
   const maskTypes = await fetchMaskTypes();
   appState.maskTypesMeta = maskTypes;
-  typeLabelMap = {};
+  typeLabelMap = { QR: "QR 코드", BARCODE: "바코드" };
   appState.enabledTypes.clear();
 
   els.maskTypeGrid.innerHTML = "";
@@ -284,8 +285,9 @@ async function refreshResultView() {
   const countsByType = {};
   const activeByType = {};
   allDetections.forEach((det) => {
-    if (isDetectionActive(det, appState)) activeByType[det.type] = (activeByType[det.type] || 0) + 1;
-    countsByType[det.type] = (countsByType[det.type] || 0) + 1;
+    const group = detectionGroup(det);
+    if (isDetectionActive(det, appState)) activeByType[group] = (activeByType[group] || 0) + 1;
+    countsByType[group] = (countsByType[group] || 0) + 1;
   });
 
   const focused = document.activeElement;
@@ -293,7 +295,11 @@ async function refreshResultView() {
   els.resultTypeList.textContent = allDetections.length ? "" : "탐지된 정보가 없습니다. 사각형이나 브러시로 직접 가릴 수 있습니다.";
   els.btnResultSelectAll.disabled = allDetections.every(det => isDetectionActive(det, appState));
   els.btnResultDeselectAll.disabled = !allDetections.some(det => isDetectionActive(det, appState));
-  appState.maskTypesMeta.forEach((meta) => {
+  const resultTypes = appState.maskTypesMeta.flatMap(meta => {
+    if (meta.code !== "CODE") return [meta];
+    return [meta, { code: "QR", label: typeLabelMap.QR }, { code: "BARCODE", label: typeLabelMap.BARCODE }];
+  });
+  resultTypes.forEach((meta) => {
     const count = countsByType[meta.code] || 0;
     if (count === 0) return;
 
@@ -315,15 +321,15 @@ async function refreshResultView() {
 
     checkbox.addEventListener("change", () => {
       pushUndoSnapshot(appState);
-      if (checkbox.checked) {
-        appState.enabledTypes.add(meta.code);
-      } else {
-        appState.enabledTypes.delete(meta.code);
+      const subtype = meta.code === "QR" || meta.code === "BARCODE";
+      if (!subtype) {
+        if (checkbox.checked) appState.enabledTypes.add(meta.code);
+        else appState.enabledTypes.delete(meta.code);
       }
       allDetections.forEach((det) => {
-        if (det.type === meta.code) {
-          appState.toggles.delete(det.id);
-        }
+        if (detectionGroup(det) !== meta.code) return;
+        if (subtype) appState.toggles.set(det.id, checkbox.checked);
+        else appState.toggles.delete(det.id);
       });
       refreshResultView();
     });
@@ -383,7 +389,8 @@ async function refreshResultView() {
   const seqByType = {};
 
   pageDetections.forEach((det) => {
-    seqByType[det.type] = (seqByType[det.type] || 0) + 1;
+    const group = detectionGroup(det);
+    seqByType[group] = (seqByType[group] || 0) + 1;
     const active = isDetectionActive(det, appState);
     if (active) activeTotal += 1;
 
@@ -405,8 +412,8 @@ async function refreshResultView() {
     });
 
     const title = document.createElement("span");
-    const typeName = typeLabelMap[det.type] || det.type;
-    title.textContent = `${typeName} #${seqByType[det.type]}`;
+    const typeName = typeLabelMap[group] || group;
+    title.textContent = `${typeName} #${seqByType[group]}`;
 
     const stateTag = document.createElement("span");
     stateTag.className = "text-muted";

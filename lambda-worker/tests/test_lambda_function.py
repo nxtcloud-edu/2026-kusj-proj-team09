@@ -83,11 +83,13 @@ def check_contract(resp: dict) -> None:
     counts: dict[str, int] = {}
     for n, d in enumerate(resp["detections"], start=1):
         assert {"id", "page", "type", "source", "score", "polygon"} <= set(d) <= {
-            "id", "page", "type", "source", "score", "polygon", "parts",
+            "id", "page", "type", "source", "score", "polygon", "parts", "kind",
         }
         assert d["id"] == f"d{n}" and 1 <= d["page"] <= resp["page_count"]
         assert d["source"] in {"REGEX", "ANCHOR", "NER", "FACE", "CODE"}
         assert 0 <= d["score"] <= 1 and is_polygon(d["polygon"])
+        if d["type"] == "CODE":
+            assert d["kind"] in {"QR", "BARCODE"}
         if "parts" in d:
             assert d["type"] == "RRN" and set(d["parts"]) == {"back"} and is_polygon(d["parts"]["back"])
         counts[d["type"]] = counts.get(d["type"], 0) + 1

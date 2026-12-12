@@ -61,7 +61,7 @@ GPU가 없는 Lambda에서 PyTorch 없이 ONNX Runtime과 OpenCV만으로 추론
 | OCR | RapidOCR 3.x + PP-OCRv5 한국어 모바일 | 약 10MB, 장당 0.5~2초 | Docker 빌드 시 모델을 미리 넣어 읽기 전용 파일시스템 오류 방지. `use_cls=False` |
 | NER | KoELECTRA-small-v3-modu-ner (INT8 ONNX) | 약 15MB, 문장당 수 ms | 로컬에서 ONNX 변환과 `QUInt8` 동적 양자화를 1회 수행. Rust 기반 `tokenizers`만 탑재 |
 | 얼굴 | YuNet (`face_detection_yunet_2023mar.onnx`) | 약 230KB, 장당 10~50ms | OpenCV `FaceDetectorYN` |
-| QR·바코드 | OpenCV `QRCodeDetector`, `barcode_BarcodeDetector` | 추가 모델 없음 | 영역만 사용하고 디코딩 내용은 버림 |
+| QR·바코드 | OpenCV `QRCodeDetector`, `barcode_BarcodeDetector` | 추가 모델 없음 | 위치만 탐지하며 내용을 디코딩하지 않음 |
 
 ### Lambda 런타임 설정
 
@@ -121,7 +121,7 @@ CTC 출력에서 공백이 빠져 인덱스가 밀리는 문제는 원문 문자
 3. CTC 경계 오차를 보완하기 위해 단변(추정 폰트 높이)의 12%만큼 여백을 넓힙니다.
 4. 4점 다각형(`polygon`)으로 반환합니다.
 
-전자 PDF 페이지는 글자 좌표가 정확하므로 여백을 좌우 1pt, 상하 1pt만 둡니다. 얼굴과 QR·바코드는 탐지 박스를 10% 넓혀 반환합니다.
+전자 PDF 페이지는 글자 좌표가 정확하므로 여백을 좌우 1pt, 상하 1pt만 둡니다. QR은 원근 보정 후 세 모서리의 위치 패턴을 확인하고, 작은 QR은 위치 패턴 세 개의 간격과 각도로 추가 탐지합니다. 바코드는 반복되는 막대가 끝나는 곳까지 경계를 보정합니다. 얼굴과 QR·바코드는 최종 탐지 박스를 10% 넓혀 반환합니다.
 
 ## 6. 반환 항목
 

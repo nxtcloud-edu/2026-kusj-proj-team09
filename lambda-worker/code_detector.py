@@ -82,6 +82,77 @@ def _unique(boxes: list[np.ndarray]) -> list[np.ndarray]:
     return kept
 
 
+def _finder_template(size: int) -> np.ndarray:
+    # QR 모서리의 검정-흰색-검정 동심 사각형. 데이터 모듈은 읽지 않는다.
+    pattern = np.zeros((7, 7), np.uint8)
+    pattern[1:6, 1:6] = 255
+    pattern[2:5, 2:5] = 0
+    return cv2.resize(pattern, (size, size), interpolation=cv2.INTER_AREA)
+
+
+def _valid_qr(gray: np.ndarray, box: np.ndarray) -> bool:
+    """원근 보정 후 세 모서리의 위치 패턴이 같은 크기인지 검사한다."""
+    points = order_clockwise(box)
+    if not cv2.isContourConvex(points) or cv2.contourArea(points) < 100:
+        return False
+    target = np.float32([[0, 0], [167, 0], [167, 167], [0, 167]])
+    transform = cv2.getPerspectiveTransform(points, target)
+    patch = cv2.warpPerspective(gray, transform, (168, 168))
+    corners = [patch, patch[:, ::-1], patch[::-1, :], patch[::-1, ::-1]]
+    # 버전 1은 한 변에 21모듈, 버전마다 4모듈씩 증가. 위치 패턴은 7모듈.
+    sizes = {round(168 * 7 / modules) for modules in range(21, 178, 4)}
+    for size in sorted(sizes, reverse=True):
+        template = _finder_template(size)
+        hits = 0
+        for corner in corners:
+            region = corner[: size + 6, : size + 6]
+            scores = cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED)
+            hits += int(scores.max() >= 0.55)
+        if hits >= 3:
+            return True
+    return False
+
+
+def _small_qr_tile(gray: np.ndarray) -> list[np.ndarray]:
+    """저해상도 송장에서는 작은 위치 패턴 세 개로 정방형 후보를 복원한다."""
+    boxes = []
+    for size in (9, 11, 14):
+        if min(gray.shape) < size * 3:
+            continue
+        scores = cv2.matchTemplate(gray, _finder_template(size), cv2.TM_CCOEFF_NORMED)
+        peaks = (scores >= 0.70) & (scores == cv2.dilate(scores, np.ones((5, 5), np.uint8)))
+        ys, xs = np.nonzero(peaks)
+        # 반복 무늬 문서에서 조합 수를 제한한다.
+        best = np.argsort(scores[ys, xs])[-64:]
+        centers = np.column_stack((xs[best], ys[best])).astype(np.float32) + size / 2
+        for origin in centers:
+            vectors = centers - origin
+            lengths = np.linalg.norm(vectors, axis=1)
+            nearby = vectors[(lengths >= 1.8 * size) & (lengths <= 5 * size)]
+            for u in nearby:
+                # 같은 길이의 직교하는 두 변을 찾는다.
+                expected = np.array([-u[1], u[0]])
+                for v in nearby[np.linalg.norm(nearby - expected, axis=1) < size * 0.35]:
+                    margin = size / (2 * np.linalg.norm(u))
+                    start = origin - (u + v) * margin
+                    end = origin + (u + v) * (1 + margin)
+                    scale = 1 + 2 * margin
+                    boxes.append(np.float32([start, start + u * scale, end, start + v * scale]))
+    return boxes
+
+
+def _small_qr_boxes(gray: np.ndarray) -> list[np.ndarray]:
+    # 큰 스캔에서도 템플릿 점수 배열 크기를 제한한다. 경계에 걸친 QR은
+    # 최대 후보 폭(14px 패턴 + 5배 간격)보다 넓은 중첩 영역에서 찾는다.
+    boxes = []
+    for y in range(0, gray.shape[0], 1024):
+        for x in range(0, gray.shape[1], 1024):
+            tile = gray[y : y + 1120, x : x + 1120]
+            offset = np.float32([x, y])
+            boxes.extend(box + offset for box in _small_qr_tile(tile))
+    return boxes
+
+
 def _qr_boxes(gray: np.ndarray) -> list[np.ndarray]:
     """QR 영역. `detect`(1개)와 `detectMulti`(여러 개) 결과를 합쳐 중복을 제거한다."""
     detector = cv2.QRCodeDetector()
@@ -92,7 +163,8 @@ def _qr_boxes(gray: np.ndarray) -> list[np.ndarray]:
     ok, pts = detector.detect(gray)
     if ok and pts is not None:
         boxes.append(pts.reshape(4, 2))
-    return _unique(boxes)
+    valid = [box for box in boxes if _valid_qr(gray, box)]
+    return _unique(valid + _small_qr_boxes(gray))
 
 
 def _merge_fragments(boxes: list[np.ndarray]) -> list[np.ndarray]:
@@ -121,11 +193,43 @@ def _merge_fragments(boxes: list[np.ndarray]) -> list[np.ndarray]:
     return boxes
 
 
+def _extend_bars(gray: np.ndarray, box: np.ndarray) -> np.ndarray:
+    """막대에 수직인 명암 패턴이 이어지는 동안 양쪽 끝을 늘린다."""
+    center, (width, height), angle = cv2.minAreaRect(box)
+    if width < height:
+        width, height = height, width
+        angle += 90
+    if width < 12 or height < 2:
+        return box
+    w, h = round(width), round(height)
+    padding = min(2 * h, w)
+    matrix = cv2.getRotationMatrix2D(center, angle % 180, 1)
+    matrix[:, 2] += np.array([w / 2, h / 2 + padding]) - center
+    strip = cv2.warpAffine(gray, matrix, (w, h + 2 * padding), borderValue=255)
+    # 한 줄씩 평균을 빼고 정규화해 밝기 변화가 있어도 같은 막대를 추적한다.
+    rows = strip.astype(np.float32)
+    rows -= rows.mean(axis=1, keepdims=True)
+    profile = rows[padding + h // 4:padding + h - h // 4].mean(axis=0)
+    norm = np.linalg.norm(profile)
+    if norm < 1:
+        return box
+    similarity = (rows * profile).sum(axis=1) / (np.maximum(np.linalg.norm(rows, axis=1), 1) * norm)
+    top, bottom = padding, padding + h
+    while top and similarity[top - 1] > 0.55:
+        top -= 1
+    while bottom < len(rows) and similarity[bottom] > 0.55:
+        bottom += 1
+    # 끝 막대가 검출 경계에서 잘리는 경우를 위해 양 끝에 여백을 둔다.
+    edges = np.float32([[-3, top], [w + 3, top], [w + 3, bottom], [-3, bottom]])
+    return cv2.transform(edges[None], cv2.invertAffineTransform(matrix))[0]
+
+
 def _barcode_boxes(gray: np.ndarray) -> list[np.ndarray]:
     ok, pts = cv2.barcode_BarcodeDetector().detectMulti(gray)
     if not ok or pts is None:
         return []
-    return _merge_fragments([p.reshape(4, 2) for p in pts])
+    boxes = _merge_fragments([p.reshape(4, 2) for p in pts])
+    return [_extend_bars(gray, box) for box in boxes]
 
 
 def detect_codes(image_bgr: np.ndarray) -> list[CodeDetection]:

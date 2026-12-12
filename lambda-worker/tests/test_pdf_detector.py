@@ -176,4 +176,5 @@ def test_전자_페이지에_이미지가_있으면_QR을_찾는다():
     doc.close()
     result = detect_pdf(data)
     (code,) = [d for d in result["detections"] if d["type"] == "CODE"]
+    assert code["kind"] == "QR"
     assert all(95 <= x <= 305 and 195 <= y <= 405 for x, y in code["polygon"])

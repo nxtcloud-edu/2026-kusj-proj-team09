@@ -120,6 +120,8 @@ def build_response(job_id: str | None, raw: dict) -> dict:
         }
         if "parts" in d:
             item["parts"] = d["parts"]
+        if "kind" in d:
+            item["kind"] = d["kind"]
         detections.append(item)
     text_boxes = [
         {"id": f"t{i}", "page": b["page"], "polygon": b["polygon"]}
