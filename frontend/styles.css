@@ -552,3 +552,157 @@ body {
   background: #000;
   border: 1.5px solid #3b82f6;
 }
+
+/* === #53 결과 보관 업로드 진행 바 및 #48 작업 이력 UI 스타일 === */
+.btn--danger {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: #fecaca;
+}
+
+.btn.is-saved {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.storage-bar {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 0.9rem;
+}
+
+.storage-bar--ok {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.storage-bar--error {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.storage-progress-track {
+  margin-top: 8px;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.1);
+  overflow: hidden;
+}
+
+.storage-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+
+.storage-bar--ok .storage-progress-fill {
+  background: #16a34a;
+}
+
+.storage-bar--error .storage-progress-fill {
+  background: #dc2626;
+}
+
+.history-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.history-desc {
+  margin: 0 0 14px;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.history-empty {
+  padding: 28px 16px;
+  text-align: center;
+  background: #f8fafc;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.history-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.history-item.is-expired {
+  background: #f8fafc;
+  opacity: 0.72;
+}
+
+.history-item__info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 240px;
+  flex: 1;
+}
+
+.history-item__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.history-item__meta {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.history-item__note {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #475569;
+}
+
+.history-item__note--expired {
+  color: #991b1b;
+}
+
+.history-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.badge--saved {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.badge--muted {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.badge--expired {
+  background: #e2e8f0;
+  color: #475569;
+}

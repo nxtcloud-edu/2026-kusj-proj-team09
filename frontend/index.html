@@ -139,6 +139,19 @@
           <button type="button" id="btn-download-masked" class="btn btn--primary btn--sm">
             결과 다운로드
           </button>
+          <button type="button" id="btn-save-result" class="btn btn--secondary btn--sm">
+            24시간 보관
+          </button>
+        </div>
+      </div>
+
+      <!-- 24시간 결과 보관 업로드 진행률 및 상태 안내 바 (#53) -->
+      <div id="storage-status-bar" class="storage-bar hidden" aria-live="polite">
+        <div class="storage-bar__top">
+          <span id="storage-status-text"></span>
+        </div>
+        <div class="storage-progress-track">
+          <div id="storage-progress-fill" class="storage-progress-fill"></div>
         </div>
       </div>
 
@@ -173,6 +186,24 @@
           </div>
         </aside>
       </div>
+    </section>
+
+    <!-- 4. 작업 이력 화면: 최근 24시간 목록, 다시 받기, 즉시 삭제 (#48) -->
+    <section id="history-section" class="card history-card hidden">
+      <div class="editor-toolbar">
+        <div class="editor-toolbar__left">
+          <button type="button" id="btn-close-history" class="btn btn--secondary btn--sm">← 돌아가기</button>
+          <h2 class="history-title">최근 24시간 작업 이력</h2>
+          <span id="history-count-badge" class="count-pill"></span>
+        </div>
+        <div class="editor-toolbar__right">
+          <button type="button" id="btn-refresh-history" class="btn btn--ghost btn--sm">새로고침</button>
+        </div>
+      </div>
+      <p class="text-muted history-desc">
+        이 브라우저에서 수행한 작업만 표시됩니다. 보관하지 않은 작업은 원본·결과물이 서버에 남지 않아 다시 편집하거나 받을 수 없습니다.
+      </p>
+      <div id="history-list" class="history-list"></div>
     </section>
   </main>
 
