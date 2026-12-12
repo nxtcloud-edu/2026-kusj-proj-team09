@@ -19,6 +19,7 @@ from logging_config import (
     set_audit_job_id,
     setup_sanitized_logging,
 )
+from result_storage import ResultStorageError, router as result_storage_router
 
 load_dotenv()
 setup_sanitized_logging()
@@ -76,6 +77,15 @@ async def app_error_handler(request: Request, exc: AppError):
 
 @app.exception_handler(HistoryApiError)
 async def history_error_handler(request: Request, exc: HistoryApiError):
+    set_audit_error_code(exc.code)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.code, "message": exc.message}},
+    )
+
+
+@app.exception_handler(ResultStorageError)
+async def result_storage_error_handler(request: Request, exc: ResultStorageError):
     set_audit_error_code(exc.code)
     return JSONResponse(
         status_code=exc.status_code,
@@ -194,6 +204,7 @@ def _try_db_fail_job(job_id: str, client_id: str, error_code: str) -> None:
 
 
 app.include_router(history_router)
+app.include_router(result_storage_router)
 
 
 @app.get("/health")
