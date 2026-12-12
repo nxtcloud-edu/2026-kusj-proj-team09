@@ -12,6 +12,7 @@ import {
   resetWorkState,
   saveDisclaimerAccepted,
 } from "./state.js";
+import { consumeWaybillIntent } from "./waybill.js";
 import { prepareAnalysisPayload } from "./file-processor.js";
 import { fetchMaskTypes, postDetectionJob } from "./api.js";
 import {
@@ -36,6 +37,7 @@ import {
 } from "./mask-editor.js";
 
 const els = {
+  btnRetryWaybill: document.getElementById("btn-retry-waybill"),
   errorBanner: document.getElementById("error-banner"),
   errorTitle: document.getElementById("error-title"),
   errorMessage: document.getElementById("error-message"),
@@ -95,6 +97,7 @@ const els = {
   detectionItemList: document.getElementById("detection-item-list"),
   activeCountBadge: document.getElementById("active-count-badge"),
 
+  aboutLink: document.getElementById("about-link"),
   btnHistory: document.getElementById("btn-history"),
   historySection: document.getElementById("history-section"),
   btnCloseHistory: document.getElementById("btn-close-history"),
@@ -139,6 +142,7 @@ function setLoading(busy) {
 }
 
 function clearError() {
+  els.btnRetryWaybill.classList.add("hidden");
   els.errorBanner.classList.add("hidden");
   els.errorMessage.textContent = "";
 }
@@ -436,6 +440,8 @@ async function handleFileSelected(file) {
   if (!file || !isDisclaimerAccepted()) return;
   clearSelectedFile();
   const version = selectionVersion;
+  els.aboutLink.target = "_blank";
+  els.aboutLink.setAttribute("aria-label", "서비스 소개 (새 탭)");
   els.pickerLabel.textContent = "파일 확인 중…";
 
   try {
@@ -475,6 +481,8 @@ async function handleFileSelected(file) {
 
 function clearSelectedFile() {
   selectionVersion++;
+  els.aboutLink.removeAttribute("target");
+  els.aboutLink.removeAttribute("aria-label");
   els.pickerLabel.textContent = "파일 찾기";
   resetWorkState();
   els.previewCanvas.width = 0;
@@ -490,7 +498,7 @@ function clearSelectedFile() {
 }
 
 async function handleStartDetection() {
-  if (!preparedPayload) return;
+  if (!preparedPayload || els.btnStartDetect.disabled) return;
   clearError();
   setLoading(true);
   els.btnStartDetect.disabled = true;
@@ -509,17 +517,49 @@ async function handleStartDetection() {
   }
 }
 
+async function tryWaybill() {
+  if (!isDisclaimerAccepted()) return;
+  clearError();
+  setLoading(true);
+  try {
+    const response = await fetch("./waybill.png", { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error("waybill unavailable");
+    const file = new File([await response.blob()], "가상 택배 송장.png", { type: "image/png" });
+    await handleFileSelected(file);
+    if (!preparedPayload) throw new Error("invalid waybill");
+    // Use the regular detector, including its error UI and manual retry button.
+    await handleStartDetection();
+  } catch {
+    showError("WAYBILL_ERROR", "가상 송장을 불러오지 못했습니다. 다시 시도하거나 내 파일을 선택하세요.");
+    els.btnRetryWaybill.classList.remove("hidden");
+  } finally {
+    setLoading(false);
+  }
+}
+
 async function init() {
   getOrCreateClientId();
   els.uploadSection.inert = true;
   let uploadReady = false;
+  let pendingWaybill = consumeWaybillIntent();
+  if (pendingWaybill) els.btnAcceptDisclaimer.textContent = "동의하고 가상 송장 분석하기";
+  els.btnRetryWaybill.addEventListener("click", tryWaybill);
+
+  const prepareUpload = () => {
+    unlockUploadSection();
+    if (pendingWaybill) {
+      pendingWaybill = false;
+      tryWaybill();
+    }
+  };
   const onConsentAccepted = () => {
     els.uploadSection.classList.remove("hidden");
     if (uploadReady) {
-      unlockUploadSection();
+      prepareUpload();
     } else {
       els.disclaimerSection.classList.add("hidden");
       els.pickerLabel.textContent = "준비 중…";
+      if (pendingWaybill) setLoading(true);
     }
   };
 
@@ -771,7 +811,7 @@ async function init() {
 
   await renderUploadMaskTypes();
   uploadReady = true;
-  if (isDisclaimerAccepted()) unlockUploadSection();
+  if (isDisclaimerAccepted()) prepareUpload();
 }
 
 init();
