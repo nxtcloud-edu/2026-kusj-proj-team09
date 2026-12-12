@@ -6,3 +6,4 @@ DBUtils
 cryptography
 boto3
 python-multipart
+httpx
