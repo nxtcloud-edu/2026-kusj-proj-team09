@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 import db
 from db import check_db_connection, close_pool, init_pool
@@ -22,7 +23,6 @@ from logging_config import (
 load_dotenv()
 setup_sanitized_logging()
 
-# 환경 변수 기반 설정 (W2~W3 연동용: us-east-1 고정)
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 S3_BUCKET = os.getenv("S3_BUCKET", "")
 LAMBDA_FUNCTION_NAME = os.getenv("LAMBDA_FUNCTION_NAME", "")
@@ -250,7 +250,8 @@ async def create_detection_job(
     validated.file_bytes = b""
 
     try:
-        worker_result = invoke_detect_worker(
+        worker_result = await run_in_threadpool(
+            invoke_detect_worker,
             file_bytes=file_bytes,
             file_type=validated.file_type,
             width=validated.width,

@@ -3,6 +3,7 @@ test_lambda_client.py
 - 이슈 #36(실제 Lambda 호출 연동) 및 docs/06-lambda-contract.md 준수 검증 테스트
 """
 
+import asyncio
 import base64
 import io
 import json
@@ -33,7 +34,10 @@ def _make_valid_png(width: int = 320, height: int = 240) -> bytes:
     ihdr_chunk = struct.pack(">I", len(ihdr_data)) + b"IHDR" + ihdr_data + struct.pack(">I", ihdr_crc)
     iend_crc = zlib.crc32(b"IEND") & 0xFFFFFFFF
     iend_chunk = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", iend_crc)
-    return signature + ihdr_chunk + iend_chunk
+    pixels = zlib.compress(bytes(height * (1 + 3 * width)))
+    idat = b"IDAT" + pixels
+    idat_chunk = struct.pack(">I", len(pixels)) + idat + struct.pack(">I", zlib.crc32(idat))
+    return signature + ihdr_chunk + idat_chunk + iend_chunk
 
 
 class TestRealLambdaIntegration(unittest.TestCase):
@@ -41,6 +45,10 @@ class TestRealLambdaIntegration(unittest.TestCase):
 
     def setUp(self):
         self.client = TestClient(main.app)
+        self.addCleanup(self.client.close)
+        pool = patch.object(main.db, "pool", None)
+        pool.start()
+        self.addCleanup(pool.stop)
 
     def test_create_lambda_client_enforces_us_east_1_timeout_and_no_retries(self):
         """boto3 Lambda 클라이언트가 us-east-1, read_timeout>=75, max_attempts=0으로 생성되는지 확인 (#36)"""
@@ -86,7 +94,13 @@ class TestRealLambdaIntegration(unittest.TestCase):
 
         mock_stream = io.BytesIO(json.dumps(lambda_body).encode("utf-8"))
         mock_client = MagicMock()
-        mock_client.invoke.return_value = {"StatusCode": 200, "Payload": mock_stream}
+
+        def invoke(**kwargs):
+            with self.assertRaises(RuntimeError):
+                asyncio.get_running_loop()
+            return {"StatusCode": 200, "Payload": mock_stream}
+
+        mock_client.invoke.side_effect = invoke
 
         with (
             patch.dict(os.environ, {"LAMBDA_FUNCTION_NAME": "kusj-dl-18-pii-detector"}),
@@ -101,7 +115,9 @@ class TestRealLambdaIntegration(unittest.TestCase):
         self.assertEqual(res.status_code, 201)
         body = res.json()
         self.assertEqual(body["status"], "COMPLETED")
-        self.assertEqual(body["summary"]["detected_count"], 1)
+        self.assertTrue(mock_stream.closed)
+        for key in ("pipeline_mode", "page_count", "pages", "summary", "detections", "text_boxes"):
+            self.assertEqual(body[key], lambda_body[key])
 
         # Lambda 호출 인자 및 06-lambda-contract.md 페이로드 스키마 확인
         mock_client.invoke.assert_called_once()
@@ -182,6 +198,45 @@ class TestRealLambdaIntegration(unittest.TestCase):
 
         self.assertEqual(res.status_code, 422)
         self.assertEqual(res.json()["error"]["code"], "ENCRYPTED_PDF")
+
+    def test_worker_failures_are_mapped_and_recorded(self):
+        cases = [
+            ({"ok": False, "error_code": code}, {}, 422, code)
+            for code in ("CORRUPTED_FILE", "TOO_MANY_PAGES")
+        ] + [
+            ({"errorType": "Sandbox.Timedout"}, {"FunctionError": "Unhandled"}, 504, "WORKER_TIMEOUT"),
+            ({"errorMessage": "Task timed out after 60.00 seconds"}, {"FunctionError": "Unhandled"}, 504, "WORKER_TIMEOUT"),
+            ({"ok": False, "error_code": "UNKNOWN"}, {}, 502, "WORKER_ERROR"),
+            ({"ok": True}, {}, 502, "WORKER_ERROR"),
+            (b"invalid json", {}, 502, "WORKER_ERROR"),
+            (ReadTimeoutError(endpoint_url="offline"), {}, 504, "WORKER_TIMEOUT"),
+        ]
+        for payload, metadata, status, code in cases:
+            with (
+                self.subTest(payload=payload),
+                patch.dict(os.environ, {"LAMBDA_FUNCTION_NAME": "offline"}),
+                patch("lambda_client.create_lambda_client") as create,
+                patch.object(main, "_try_db_fail_job") as fail,
+            ):
+                if isinstance(payload, Exception):
+                    stream = MagicMock()
+                    stream.read.side_effect = payload
+                else:
+                    stream = io.BytesIO(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+                create.return_value.invoke.return_value = {"Payload": stream, **metadata}
+                response = self.client.post(
+                    "/api/v1/jobs",
+                    headers={"X-Client-Id": self.VALID_CLIENT_ID},
+                    files={"file": ("upload", _make_valid_png(), "image/png")},
+                )
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json()["error"]["code"], code)
+                fail.assert_called_once()
+                self.assertEqual(fail.call_args.kwargs["error_code"], code)
+                if isinstance(stream, io.BytesIO):
+                    self.assertTrue(stream.closed)
+                else:
+                    stream.close.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ lambda_client.py
 
 import base64
 from collections import Counter
+from contextlib import closing
 import json
 import os
 from typing import Any
@@ -99,111 +100,55 @@ def _invoke_real_lambda(
     """
     AWS Lambda DETECT 함수를 동기(RequestResponse)로 호출하고 결과를 검증합니다.
     """
-    client = create_lambda_client()
-    file_b64: str | None = None
-    payload_bytes: bytes | None = None
-    raw_response_bytes: bytes | None = None
-
     try:
-        file_b64 = base64.b64encode(file_bytes).decode("ascii")
-        request_payload = {
+        payload = json.dumps({
             "action": "DETECT",
             "job_id": job_id,
             "file_type": file_type,
-            "file_base64": file_b64,
-        }
-        payload_bytes = json.dumps(request_payload, separators=(",", ":")).encode("utf-8")
-        # 직렬화 완료 후 원본 base64 문자열 참조 조기 해제
-        request_payload.clear()
-        file_b64 = None
-
-        response = client.invoke(
-            FunctionName=function_name,
-            InvocationType="RequestResponse",
-            Payload=payload_bytes,
-        )
-    except (ReadTimeoutError, ConnectTimeoutError):
-        raise LambdaWorkerError(
-            504,
-            "WORKER_TIMEOUT",
-            LAMBDA_ERROR_MESSAGES["WORKER_TIMEOUT"],
-        )
-    except (ClientError, BotoCoreError) as exc:
-        # botocore 예외 메시지에 타임아웃이 포함된 경우 504로 분기
-        err_text = str(exc).lower()
-        if "timed out" in err_text or "timeout" in err_text:
-            raise LambdaWorkerError(
-                504,
-                "WORKER_TIMEOUT",
-                LAMBDA_ERROR_MESSAGES["WORKER_TIMEOUT"],
+            "file_base64": base64.b64encode(file_bytes).decode("ascii"),
+        }, separators=(",", ":")).encode("utf-8")
+        with closing(create_lambda_client()) as client:
+            response = client.invoke(
+                FunctionName=function_name,
+                InvocationType="RequestResponse",
+                Payload=payload,
             )
-        raise LambdaWorkerError(
-            502,
-            "WORKER_ERROR",
-            LAMBDA_ERROR_MESSAGES["WORKER_ERROR"],
-        )
-    finally:
-        # 페이로드 바이트와 base64 참조를 즉시 해제해 메모리에 잔류하지 않도록 처리
-        file_b64 = None
-        payload_bytes = None
-
-    # Lambda 런타임 자체 오류(Unhandled 예외, OOM, 60초 타임아웃 종료 등)
-    if response.get("FunctionError"):
-        payload_stream = response.get("Payload")
-        if payload_stream is not None and hasattr(payload_stream, "close"):
-            payload_stream.close()
-        raise LambdaWorkerError(
-            502,
-            "WORKER_ERROR",
-            LAMBDA_ERROR_MESSAGES["WORKER_ERROR"],
-        )
-
-    payload_stream = response.get("Payload")
-    if payload_stream is None:
+            del payload
+            stream = response.get("Payload")
+            if stream is None:
+                raise LambdaWorkerError(502, "WORKER_ERROR", LAMBDA_ERROR_MESSAGES["WORKER_ERROR"])
+            with closing(stream):
+                body = _parse_lambda_response_payload(stream.read())
+    except (ReadTimeoutError, ConnectTimeoutError):
+        raise LambdaWorkerError(504, "WORKER_TIMEOUT", LAMBDA_ERROR_MESSAGES["WORKER_TIMEOUT"])
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in {"RequestTimeout", "RequestTimeoutException"}:
+            raise LambdaWorkerError(504, "WORKER_TIMEOUT", LAMBDA_ERROR_MESSAGES["WORKER_TIMEOUT"])
+        raise LambdaWorkerError(502, "WORKER_ERROR", LAMBDA_ERROR_MESSAGES["WORKER_ERROR"])
+    except BotoCoreError:
         raise LambdaWorkerError(502, "WORKER_ERROR", LAMBDA_ERROR_MESSAGES["WORKER_ERROR"])
 
-    try:
-        raw_response_bytes = payload_stream.read()
-    finally:
-        if hasattr(payload_stream, "close"):
-            payload_stream.close()
-
-    body = _parse_lambda_response_payload(raw_response_bytes)
-    raw_response_bytes = None
+    if response.get("FunctionError"):
+        if body.get("errorType") == "Sandbox.Timedout" or "Task timed out after " in str(body.get("errorMessage", "")):
+            raise LambdaWorkerError(504, "WORKER_TIMEOUT", LAMBDA_ERROR_MESSAGES["WORKER_TIMEOUT"])
+        raise LambdaWorkerError(502, "WORKER_ERROR", LAMBDA_ERROR_MESSAGES["WORKER_ERROR"])
 
     if body.get("ok") is not True:
-        raw_code = str(body.get("error_code") or "WORKER_ERROR").strip().upper()
-        status_code = LAMBDA_DOMAIN_ERROR_STATUS.get(raw_code, 502)
-        normalized_code = raw_code if raw_code in LAMBDA_DOMAIN_ERROR_STATUS else "WORKER_ERROR"
-        message = LAMBDA_ERROR_MESSAGES.get(normalized_code, LAMBDA_ERROR_MESSAGES["WORKER_ERROR"])
-        raise LambdaWorkerError(status_code, normalized_code, message)
+        code = body.get("error_code")
+        if not isinstance(code, str) or code not in LAMBDA_DOMAIN_ERROR_STATUS:
+            code = "WORKER_ERROR"
+        raise LambdaWorkerError(LAMBDA_DOMAIN_ERROR_STATUS[code], code, LAMBDA_ERROR_MESSAGES[code])
 
-    summary = body.get("summary") or {}
-    detections = body.get("detections") or []
-    by_type = summary.get("by_type")
-    if not isinstance(by_type, dict):
-        by_type = dict(Counter(item.get("type", "UNKNOWN") for item in detections if isinstance(item, dict)))
-
-    detected_count = summary.get("detected_count")
-    if not isinstance(detected_count, int):
-        detected_count = len(detections)
-
-    pages = body.get("pages") or []
-    page_count = body.get("page_count")
-    if not isinstance(page_count, int) or page_count <= 0:
-        page_count = len(pages) if pages else 1
-
-    return {
-        "pipeline_mode": str(body.get("pipeline_mode") or ("HYBRID_PDF" if file_type == "PDF" else "IMAGE")),
-        "page_count": page_count,
-        "pages": pages,
-        "summary": {
-            "detected_count": detected_count,
-            "by_type": by_type,
-        },
-        "detections": detections,
-        "text_boxes": body.get("text_boxes") or [],
+    required = {
+        "pipeline_mode": str, "page_count": int, "pages": list,
+        "summary": dict, "detections": list, "text_boxes": list,
     }
+    if any(type(body.get(key)) is not kind for key, kind in required.items()):
+        raise LambdaWorkerError(502, "WORKER_ERROR", LAMBDA_ERROR_MESSAGES["WORKER_ERROR"])
+    summary = body["summary"]
+    if type(summary.get("detected_count")) is not int or not isinstance(summary.get("by_type"), dict):
+        raise LambdaWorkerError(502, "WORKER_ERROR", LAMBDA_ERROR_MESSAGES["WORKER_ERROR"])
+    return {key: body[key] for key in required}
 
 
 def _scale_polygon(
