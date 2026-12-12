@@ -255,6 +255,101 @@ class TestResultStorageApi(unittest.TestCase):
             self.assertEqual(res_again.status_code, 409)
             self.assertEqual(res_again.json()["error"]["code"], "RESULT_ALREADY_SAVED")
 
+    def test_conditional_update_misses_report_current_job_state(self):
+        ready = self.repo.get_job(self.JOB_READY_ID)
+        now = datetime.now(timezone.utc)
+        for changes, status, code in (
+            ({"status": "DELETED"}, 410, "JOB_EXPIRED"),
+            ({"deleted_at": now}, 410, "JOB_EXPIRED"),
+            ({"expires_at": now}, 410, "JOB_EXPIRED"),
+            ({"status": "PROCESSING"}, 400, "INVALID_RESULT"),
+            ({"result_saved_at": now}, 409, "RESULT_ALREADY_SAVED"),
+            ({"client_id": self.OTHER_ID}, 404, "JOB_NOT_FOUND"),
+            (None, 404, "JOB_NOT_FOUND"),
+            ({}, 500, "INTERNAL_ERROR"),
+        ):
+            current = None if changes is None else {**ready, **changes}
+            conn = MagicMock()
+            cursor = conn.cursor.return_value.__enter__.return_value
+            cursor.rowcount = 0
+            with (
+                self.subTest(changes=changes),
+                patch.dict(os.environ, {"S3_BUCKET": "test-results"}),
+                patch.object(result_storage, "_db_get_job", side_effect=[ready, current]),
+                patch.object(result_storage.db, "get_db", return_value=(connection for connection in [conn])),
+                patch.object(result_storage, "_get_s3_client") as s3,
+            ):
+                s3.return_value.head_object.return_value = {"ContentLength": 1, "ContentType": "application/pdf"}
+                res = self.client.post(
+                    f"/api/v1/jobs/{self.JOB_READY_ID}/result/complete",
+                    headers={"X-Client-Id": self.OWNER_ID},
+                )
+                self.assertEqual((res.status_code, res.json()["error"]["code"]), (status, code))
+                statement, params = cursor.execute.call_args.args
+                self.assertEqual(params, (f"results/{self.JOB_READY_ID}.pdf", self.JOB_READY_ID, self.OWNER_ID))
+                where = statement.split("WHERE ")[1]
+                self.assertEqual(set(where.split("\n  AND ")), {
+                    "job_id = %s", "client_id = %s", "status = 'COMPLETED'", "deleted_at IS NULL",
+                    "expires_at > CURRENT_TIMESTAMP(6)", "result_saved_at IS NULL",
+                })
+
+    def test_complete_requires_confirmed_db_write(self):
+        for failure in ("no connection", "unknown rowcount", "commit failed"):
+            conn = MagicMock()
+            conn.cursor.return_value.__enter__.return_value.rowcount = None if failure == "unknown rowcount" else 1
+            with (
+                self.subTest(failure=failure),
+                patch.dict(os.environ, {"S3_BUCKET": "test-results"}),
+                patch.object(result_storage, "_db_get_job", side_effect=self.repo.get_job),
+                patch.object(result_storage.db, "get_db", return_value=(connection for connection in [conn])) as get_db,
+                patch.object(result_storage, "_get_s3_client") as s3,
+            ):
+                if failure == "no connection":
+                    get_db.side_effect = RuntimeError("database unavailable")
+                if failure == "commit failed":
+                    conn.commit.side_effect = RuntimeError("commit failed")
+                s3.return_value.head_object.return_value = {"ContentLength": 1}
+                res = self.client.post(
+                    f"/api/v1/jobs/{self.JOB_READY_ID}/result/complete",
+                    headers={"X-Client-Id": self.OWNER_ID},
+                )
+                self.assertEqual((res.status_code, res.json()["error"]["code"]), (500, "INTERNAL_ERROR"))
+
+    def test_missing_bucket_configuration(self):
+        with (
+            patch.dict(os.environ, {"S3_BUCKET": ""}),
+            patch.object(result_storage, "_db_get_job", side_effect=self.repo.get_job),
+            patch.object(result_storage, "_get_s3_client") as s3,
+            patch.object(result_storage, "_db_save_result_metadata") as save,
+        ):
+            for endpoint in ("upload-url", "complete"):
+                with self.subTest(endpoint=endpoint):
+                    res = self.client.post(
+                        f"/api/v1/jobs/{self.JOB_READY_ID}/result/{endpoint}",
+                        headers={"X-Client-Id": self.OWNER_ID},
+                        json={"content_type": "application/pdf", "size": 1},
+                    )
+                    self.assertEqual((res.status_code, res.json()["error"]["code"]), (500, "INTERNAL_ERROR"))
+            s3.assert_not_called()
+            save.assert_not_called()
+
+    def test_s3_missing_bucket_is_storage_failure(self):
+        with (
+            patch.dict(os.environ, {"S3_BUCKET": "missing-bucket"}),
+            patch.object(result_storage, "_db_get_job", side_effect=self.repo.get_job),
+            patch.object(result_storage, "_get_s3_client") as s3,
+            patch.object(result_storage, "_db_save_result_metadata") as save,
+        ):
+            s3.return_value.head_object.side_effect = ClientError(
+                {"Error": {"Code": "NoSuchBucket"}, "ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadObject"
+            )
+            res = self.client.post(
+                f"/api/v1/jobs/{self.JOB_READY_ID}/result/complete",
+                headers={"X-Client-Id": self.OWNER_ID},
+            )
+            self.assertEqual((res.status_code, res.json()["error"]["code"]), (500, "INTERNAL_ERROR"))
+            save.assert_not_called()
+
     def test_complete_returns_404_when_s3_object_missing(self):
         """S3에 객체가 없을 때 complete가 404 RESULT_NOT_FOUND를 반환하는지 확인 (#52)"""
         mock_s3 = MagicMock()

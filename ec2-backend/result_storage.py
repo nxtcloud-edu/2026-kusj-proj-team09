@@ -4,6 +4,7 @@ result_storage.py
 - docs/05-api.md 3.5~3.6절 및 docs/07-database.md 3~4절 계약을 준수합니다.
 """
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 from typing import Any, Optional
@@ -53,6 +54,9 @@ SET
     updated_at = CURRENT_TIMESTAMP(6)
 WHERE job_id = %s
   AND client_id = %s
+  AND status = 'COMPLETED'
+  AND deleted_at IS NULL
+  AND expires_at > CURRENT_TIMESTAMP(6)
   AND result_saved_at IS NULL
 """.strip()
 
@@ -123,13 +127,18 @@ def _get_s3_client():
     )
 
 
+@contextmanager
+def _storage_connection():
+    try:
+        with contextmanager(db.get_db)() as conn:
+            yield conn
+    except Exception as exc:
+        raise ResultStorageError(500, "INTERNAL_ERROR", "결과 보관 DB 처리 중 오류가 발생했습니다.") from exc
+
+
 def _db_get_job(job_id: str) -> Optional[dict[str, Any]]:
     """RDS에서 보관 대상 작업 단건을 조회합니다."""
-    if getattr(db, "pool", None) is None:
-        return None
-    gen = db.get_db()
-    conn = next(gen)
-    try:
+    with _storage_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(SQL_GET_JOB_FOR_STORAGE, (job_id,))
             row = cur.fetchone()
@@ -139,34 +148,18 @@ def _db_get_job(job_id: str) -> Optional[dict[str, Any]]:
                 return dict(row)
             columns = [desc[0] for desc in (cur.description or [])]
             return dict(zip(columns, row))
-    finally:
-        try:
-            next(gen)
-        except StopIteration:
-            pass
 
 
 def _db_save_result_metadata(job_id: str, client_id: str, s3_object_key: str) -> bool:
-    """
-    RDS에 s3_object_key와 result_saved_at을 기록합니다.
-    이미 보관된 행(result_saved_at IS NOT NULL)이면 False를 반환해 409로 처리합니다.
-    """
-    if getattr(db, "pool", None) is None:
-        return True
-    gen = db.get_db()
-    conn = next(gen)
-    try:
+    """보관 가능한 행 한 건에만 결과 메타데이터를 기록합니다."""
+    with _storage_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(SQL_MARK_RESULT_SAVED, (s3_object_key, job_id, client_id))
-            updated = cur.rowcount if cur.rowcount is not None else 1
-        if hasattr(conn, "commit"):
-            conn.commit()
-        return updated > 0
-    finally:
-        try:
-            next(gen)
-        except StopIteration:
-            pass
+            updated = cur.rowcount
+        if updated not in (0, 1):
+            raise RuntimeError("Unexpected result storage update count")
+        conn.commit()
+        return updated == 1
 
 
 def _validate_job_eligible_for_storage(
@@ -217,7 +210,7 @@ def _is_s3_not_found(exc: ClientError) -> bool:
     meta = exc.response.get("ResponseMetadata", {}) if isinstance(exc.response, dict) else {}
     code = str(err.get("Code") or "")
     http_status = meta.get("HTTPStatusCode")
-    return code in {"404", "NoSuchKey", "NotFound"} or http_status == 404
+    return code in {"404", "NoSuchKey", "NotFound"} or (not code and http_status == 404)
 
 
 def _candidate_result_keys(
@@ -411,10 +404,11 @@ async def complete_result_upload(
         s3_object_key=found_key,
     )
     if not saved:
+        _validate_job_eligible_for_storage(job_id=normalized_job_id, client_id=client_id)
         raise ResultStorageError(
-            409,
-            "RESULT_ALREADY_SAVED",
-            "이미 결과물이 보관된 작업입니다.",
+            500,
+            "INTERNAL_ERROR",
+            "결과 보관 정보를 기록하지 못했습니다.",
         )
 
     return {
