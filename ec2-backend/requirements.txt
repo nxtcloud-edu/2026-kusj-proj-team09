@@ -1,6 +1,8 @@
 fastapi
 uvicorn[standard]
 python-dotenv
-psycopg[binary,pool]
+PyMySQL
+DBUtils
+cryptography
 boto3
 python-multipart
