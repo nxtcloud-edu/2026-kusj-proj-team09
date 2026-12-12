@@ -74,10 +74,21 @@ async function scenario(browser, viewport) {
   const context = await browser.newContext({viewport, hasTouch:mobile, serviceWorkers:"block"});
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
+  const capture = async name => {
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), name);
+    if (mobile) {
+      await page.setViewportSize({width:320,height:640});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), name + " at 320px");
+      await page.setViewportSize(viewport);
+    }
+    if (process.env.QA_SCREENSHOTS) await page.screenshot({
+      path: resolve(process.env.QA_SCREENSHOTS, viewport.width + "-" + name + ".png"), fullPage: true
+    });
+  };
   const faults = [];
   let maskTypesRequest;
   page.on("pageerror", () => faults.push("pageerror"));
-  let pdf = false, large = false, posts = 0, saved = false, deleted = false, savedBytes;
+  let rrn = false, pdf = false, large = false, posts = 0, saved = false, deleted = false, savedBytes;
   const history = () => ({job_id:id,status:"COMPLETED",result_saved:saved,expires_at:expiry,page_count:1});
   await context.route("**/*", async route => {
     const req = route.request();
@@ -97,6 +108,11 @@ async function scenario(browser, viewport) {
       const file = form.get("file");
       assert.equal(file.name, "upload");
       if (!pdf) assert.ok(!Buffer.from(await file.arrayBuffer()).includes(Buffer.from("Exif\0\0")));
+      if (rrn) return json({
+        job_id:id, file_type:"IMAGE", page_count:1, pages:[{page:1,width:800,height:400}],
+        detections:[{id:"r1",type:"RRN",page:1,polygon:box(370,200,260,50),parts:{back:box(500,200,130,50)}}],
+        text_boxes:[],summary:{detected_count:1}
+      });
       if (large) assert.ok(file.size <= 4 * 1024 ** 2);
       const dims = pdf ? [[842,595],[495,742]] : large ? [[2400,1600]] : [[600,800]];
       return json({job_id:id,file_type:pdf?"PDF":"IMAGE",page_count:dims.length,
@@ -122,6 +138,14 @@ async function scenario(browser, viewport) {
   try {
     await page.goto(origin);
     assert.ok(await page.locator("#btn-select-file").isDisabled());
+    await capture("consent");
+    assert.equal(await page.locator("#btn-mock-preview").count(),0);
+    assert.ok(await page.locator("#upload-section").isHidden());
+    await page.click("#btn-history");
+    await page.waitForSelector(".history-item");
+    assert.ok(await page.locator("#disclaimer-section").isHidden());
+    await page.click("#btn-close-history");
+    assert.ok(await page.locator("#upload-section").isHidden());
     await page.check("#chk-disclaimer");
     await page.click("#btn-accept-disclaimer");
     const picker = page.locator("#btn-select-file");
@@ -146,11 +170,20 @@ async function scenario(browser, viewport) {
     await chooseFirstFile();
     assert.ok(await page.locator('#mask-type-grid input[value="PHONE"]').isChecked());
     assert.equal(await page.locator('#mask-type-grid input[value="BIRTH_DATE"]').isChecked(),false);
+    await capture("file");
+    await page.click("#btn-clear-file");
+    await capture("upload");
+    await page.click("#btn-deselect-all-types");
+    assert.ok(await page.locator("#mask-warning").isVisible());
+    assert.ok(await page.locator("#rrn-mode-group input").first().isDisabled());
+    await page.click("#btn-select-all-types");
+    assert.ok(await page.locator("#mask-warning").isHidden());
+    await chooseFirstFile();
     await page.setInputFiles("#file-input",resolve(dataset,"12_fake_extension.jpg"));
     await page.waitForSelector("#error-banner:not(.hidden)");
     for (const [name,code] of [["12_encrypted.pdf","ENCRYPTED_PDF"],["12_over_11pages.pdf","TOO_MANY_PAGES"],["12_corrupted.png","CORRUPTED_FILE"]]) {
       await page.setInputFiles("#file-input",resolve(dataset,name));
-      await page.waitForFunction(code=>document.querySelector("#error-title").textContent.includes(code),code);
+      await page.waitForFunction(code=>document.querySelector("#error-banner").dataset.code === code,code);
       assert.ok(await page.locator("#btn-start-detect").isDisabled());
     }
     await page.setInputFiles("#file-input",resolve(dataset,"10_exif_rotated.jpg"));
@@ -162,6 +195,7 @@ async function scenario(browser, viewport) {
       assert.ok(await page.locator("#item-panel").isVisible());
       await page.tap('button[data-panel="types"]');
     }
+    await capture("editor");
     await page.uncheck("#result-type-list input");
     const off = await download(page);
     assert.ok((await imagePixels(page,off.data))[2] > 200);
@@ -188,6 +222,11 @@ async function scenario(browser, viewport) {
     assert.ok(await previewChannel() > 200);
     await hold.dispatchEvent("pointercancel");
     assert.equal(await previewChannel(),0);
+    await hold.focus();
+    await page.keyboard.down("Space");
+    assert.ok(await previewChannel() > 200);
+    await page.keyboard.up("Space");
+    assert.equal(await previewChannel(),0);
     if (mobile) {
       await page.click("#btn-tool-brush");
       await canvas.scrollIntoViewIfNeeded();
@@ -206,6 +245,8 @@ async function scenario(browser, viewport) {
     assert.ok(savedBytes.equals(on.data),"stored object differs from masked download");
     await page.click("#btn-history");
     await page.waitForSelector(".history-item");
+    await capture("history");
+    assert.equal(await page.locator(".is-expired .badge--saved").count(),0);
     assert.equal(await page.locator(".is-expired button").count(),0);
     const again = page.waitForEvent("download");
     await page.getByRole("button",{name:"다시 받기",exact:true}).click();
@@ -222,6 +263,7 @@ async function scenario(browser, viewport) {
     await page.setInputFiles("#file-input",resolve(dataset,"06_rotated_cropbox.pdf"));
     await page.click("#btn-start-detect");
     await page.waitForSelector("#result-type-list input:visible");
+    await capture("pdf");
     await page.click("#btn-next-page");
     await page.waitForFunction(()=>document.querySelector("#page-indicator").textContent.startsWith("2 / 2"));
     await page.click("#btn-prev-page");
@@ -269,7 +311,18 @@ async function scenario(browser, viewport) {
     objectBytes = undefined;
     assert.deepEqual(sample,[3600,2400,0]);
     await page.click("#btn-new-file");
-    await page.click("#btn-mock-preview");
+    rrn = true;
+    const png = await page.evaluate(() => {
+      const c = document.createElement("canvas");
+      c.width = 800;
+      c.height = 400;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, c.width, c.height);
+      return c.toDataURL().split(",")[1];
+    });
+    await page.setInputFiles("#file-input",{name:"rrn.png", mimeType:"image/png", buffer:Buffer.from(png,"base64")});
+    await page.click("#btn-start-detect");
     await page.waitForSelector('input[name="resultRrnMode"]:visible');
     const frontPixel = async () => {
       const result = await download(page);
@@ -287,6 +340,7 @@ async function scenario(browser, viewport) {
     assert.equal(await frontPixel(),0);
     if (mobile) await page.tap('button[data-panel="items"]');
     await page.uncheck("#detection-item-list input >> nth=0");
+    assert.ok(!(await page.locator("#result-type-list input[type=checkbox]").isChecked()));
     assert.ok(await frontPixel() > 200);
     await page.click("#btn-new-file");
     await page.goto(origin+"/slides");
