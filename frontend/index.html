@@ -14,9 +14,15 @@
   <!-- 상단 네비게이션 바 -->
   <header class="top-bar">
     <div class="top-bar__inner">
-      <h1 class="logo">자동 민감정보 마스킹</h1>
+      <h1 class="logo">
+        <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32">
+          <rect width="32" height="32" rx="8" fill="#103e39"/>
+          <path stroke="white" stroke-width="3" d="M7 9h18M7 23h11"/>
+          <path stroke="#65e1b2" stroke-width="6" d="M7 16h18"/>
+        </svg>민감정보 마스킹</h1>
       <nav>
-        <button type="button" id="btn-history" class="btn btn--ghost">작업 이력</button>
+        <button type="button" id="btn-history" class="btn btn--ghost">
+          <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M3 4v5h5M3.6 9a9 9 0 1 1 .6 7M12 7v5l3 2"/></svg>작업 이력</button>
       </nav>
     </div>
   </header>
@@ -30,54 +36,69 @@
 
     <!-- 1. 면책 동의 섹션 (FR-8) -->
     <section id="disclaimer-section" class="card disclaimer-card">
-      <h2>서비스 이용 및 면책 동의</h2>
-      <ul class="disclaimer-list">
-        <li>AI 자동 탐지는 문서 화질이나 형식에 따라 일부 개인정보를 놓칠 수 있으며, <strong>최종 확인 및 배포 책임은 사용자에게 있습니다.</strong></li>
-        <li>탐지를 위해 이미지는 EXIF를 제거한 사본을, PDF는 원본을 서버로 전송합니다. 서버는 분석 후 원본과 사본을 보관하지 않습니다.</li>
-        <li><strong>브라우저에서 결과물을 합성합니다.</strong> 24시간 보관을 선택하면 마스킹한 결과물만 업로드합니다.</li>
-      </ul>
-      <div class="disclaimer-actions">
+      <div class="intro">
+        <h2>문서 속 개인정보를<br>자동으로 가리세요</h2>
+        <svg viewBox="0 0 264 182" class="sample" aria-hidden="true">
+          <g transform="rotate(-8 128 91)">
+            <rect x="26" y="30" width="196" height="130" rx="9" fill="#95cfba"/>
+          </g>
+          <g transform="rotate(5 138 90)">
+            <rect x="43" y="22" width="196" height="130" rx="9" fill="white" stroke="#204d44" stroke-width="2"/>
+            <path stroke="#214a43" stroke-width="6" d="M61 43h58"/>
+            <path stroke="#bfd4cb" stroke-width="4" d="M61 63h30m-30 19h47m-47 19h35m-35 19h28m12 0h42"/>
+            <path stroke="#152e2b" stroke-width="10" d="M99 63h54m-37 19h29m-41 19h50"/>
+            <rect x="170" y="57" width="51" height="67" rx="3" fill="#dff2ea"/>
+            <circle cx="195" cy="80" r="13" fill="#7db5a3"/>
+            <path d="M173 118q3-23 22-23t23 23" fill="#7db5a3"/>
+            <path stroke="#152e2b" stroke-width="10" d="M178 79h34"/>
+            <path stroke="#008161" stroke-width="2" fill="none" d="M165 65V52h13m35 0h13v13m0 51v13h-13m-35 0h-13v-13"/>
+          </g>
+        </svg>
+        <p>PNG · JPG · PDF</p>
+      </div>
+      <div class="terms">
+        <h3>이용 안내 및 면책 동의</h3>
+        <dl>
+          <dt>파일 전송</dt>
+          <dd>이미지는 촬영 정보(EXIF)를 제거한 사본을, PDF는 원본을 서버로 보냅니다. 분석 후에는 둘 다 보관하지 않습니다.</dd>
+          <dt>결과 보관</dt>
+          <dd>브라우저에서 결과를 만듭니다. 24시간 보관을 선택할 때만 가린 파일을 서버에 저장합니다.</dd>
+          <dt>배포 전 확인</dt>
+          <dd>자동 탐지가 일부 정보를 놓칠 수 있습니다. 최종 확인과 배포 책임은 사용자에게 있습니다.</dd>
+        </dl>
         <label class="checkbox-label">
           <input type="checkbox" id="chk-disclaimer" />
-          <span>위 안내 사항을 모두 확인하였으며 이에 동의합니다.</span>
+          위 내용을 확인하고 동의합니다
         </label>
-        <button type="button" id="btn-accept-disclaimer" class="btn btn--primary" disabled>
-          동의하고 시작하기
-        </button>
+        <button type="button" id="btn-accept-disclaimer" class="btn btn--primary" disabled>시작하기</button>
       </div>
     </section>
 
-    <!-- 2. 업로드 및 기본 마스킹 유형 선택 섹션 (FR-1, FR-2) -->
-    <section id="upload-section" class="card upload-card is-locked" aria-disabled="true">
-      <div class="section-header">
-        <h2>1. 문서 또는 이미지 업로드</h2>
-        <span id="lock-badge" class="badge badge--warn">면책 동의 필요</span>
-      </div>
-
-      <div id="drop-zone" class="drop-zone" tabindex="0">
-        <p class="drop-zone__title">파일을 이곳에 드래그 앤 드롭하거나 아래 버튼을 눌러 선택하세요</p>
-        <p class="drop-zone__desc">지원 형식: PNG, JPEG (원본 최대 10MB) / PDF (최대 4MB, 10페이지 이하)</p>
+    <section id="upload-section" class="card upload-card hidden" inert>
+      <div class="file-pane">
+        <h2>파일 선택</h2>
         <input type="file" id="file-input" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" hidden />
-        <button type="button" id="btn-select-file" class="btn btn--secondary" disabled>
-          파일 선택하기
-        </button>
-      </div>
-
-      <div id="file-summary" class="file-summary hidden">
-        <div class="file-summary__info">
-          <strong id="selected-file-name">선택된 파일</strong>
-          <span id="selected-file-meta" class="text-muted"></span>
+        <div id="drop-zone" class="drop-zone">
+          <button type="button" id="btn-select-file" disabled>
+            <svg viewBox="0 0 48 48" class="icon" aria-hidden="true">
+              <path d="M10 4h18l10 10v30H10Z" fill="white"/><path d="M28 4v11h10M24 36V21m-6 6 6-6 6 6"/>
+            </svg>
+            <span id="picker-label" aria-live="polite">파일 찾기</span>
+            <span class="drag-tip">또는 여기에 끌어 놓기</span>
+          </button>
+          <div id="file-summary" class="file-summary hidden" role="status">
+            <strong id="selected-file-name"></strong>
+            <span id="selected-file-meta" class="text-muted"></span>
+            <button type="button" id="btn-clear-file" class="btn btn--ghost">선택 해제</button>
+          </div>
         </div>
-        <button type="button" id="btn-clear-file" class="btn btn--ghost btn--sm">선택 해제</button>
+        <p class="limits text-muted">PNG · JPG 최대 10MB <span>PDF 최대 4MB · 10페이지</span></p>
       </div>
 
       <!-- 기본 마스킹 유형 선택 영역 (#43: 전체 선택/해제 포함) -->
       <div class="mask-options">
         <div class="mask-options__header">
-          <div>
-            <h3>2. 기본 마스킹 유형 선택</h3>
-            <p class="text-muted">탐지 후 결과 화면에서 서버 요청 없이 언제든 다시 켜고 끌 수 있습니다.</p>
-          </div>
+          <h2>가릴 정보 <span id="type-count" aria-live="polite"></span></h2>
           <div class="btn-group">
             <button type="button" id="btn-select-all-types" class="btn btn--ghost btn--sm">전체 선택</button>
             <button type="button" id="btn-deselect-all-types" class="btn btn--ghost btn--sm">전체 해제</button>
@@ -93,27 +114,19 @@
           <div class="radio-group" id="rrn-mode-group">
             <label class="radio-label">
               <input type="radio" name="rrnMode" value="BACK_ONLY" checked />
-              <span>뒷자리만 가리기</span>
+              <span>뒷자리만</span>
             </label>
             <label class="radio-label">
               <input type="radio" name="rrnMode" value="FULL" />
-              <span>전체 가리기</span>
+              <span>전체</span>
             </label>
           </div>
         </div>
 
         <!-- 나머지 개인정보 유형 체크박스 목록 (GET /mask-types 기반 렌더링) -->
         <div id="mask-type-grid" class="type-grid"></div>
-      </div>
-
-      <!-- 실행 버튼 영역 -->
-      <div class="submit-row">
-        <button type="button" id="btn-mock-preview" class="btn btn--ghost">
-          샘플 결과로 토글 테스트 (Mock)
-        </button>
-        <button type="button" id="btn-start-detect" class="btn btn--primary btn--lg" disabled>
-          개인정보 탐지 시작
-        </button>
+        <p id="mask-warning" class="hidden" role="status">선택한 유형이 없어 자동으로 가려지는 정보가 없습니다.</p>
+        <button type="button" id="btn-start-detect" class="btn btn--primary" disabled>개인정보 탐지 시작</button>
       </div>
     </section>
 
@@ -122,25 +135,25 @@
       <div class="editor-toolbar">
         <div class="editor-toolbar__left">
           <button type="button" id="btn-new-file" class="btn btn--secondary btn--sm">← 새 파일</button>
-          <span id="result-meta-badge" class="badge badge--ok">탐지 완료</span>
+          <span id="result-meta-badge" role="status" class="badge badge--ok">탐지 완료</span>
         </div>
 
         <!-- PDF 멀티 페이지 이동 컨트롤 (PDF 문서일 때만 활성화) -->
         <div id="pdf-page-controls" class="page-controls hidden">
-          <button type="button" id="btn-prev-page" class="btn btn--ghost btn--sm">< 이전</button>
+          <button type="button" id="btn-prev-page" class="btn btn--ghost btn--sm">‹ 이전</button>
           <span id="page-indicator" class="page-indicator">1 / 1 페이지</span>
-          <button type="button" id="btn-next-page" class="btn btn--ghost btn--sm">다음 ></button>
+          <button type="button" id="btn-next-page" class="btn btn--ghost btn--sm">다음 ›</button>
         </div>
 
         <div class="editor-toolbar__right">
-          <button type="button" id="btn-hold-original" class="btn btn--ghost btn--sm">
-            원본 보기 (누르고 있기)
-          </button>
-          <button type="button" id="btn-download-masked" class="btn btn--primary btn--sm">
-            결과 다운로드
+          <button type="button" id="btn-hold-original" aria-label="누르는 동안 원본 보기" title="누르는 동안 원본 보기" class="btn btn--ghost btn--sm">
+            누르면 원본
           </button>
           <button type="button" id="btn-save-result" class="btn btn--secondary btn--sm">
             24시간 보관
+          </button>
+          <button type="button" id="btn-download-masked" class="btn btn--primary btn--sm">
+            다운로드
           </button>
         </div>
       </div>
@@ -159,10 +172,10 @@
       <div id="edit-toolbar" class="edit-toolbar">
         <div class="edit-tool-group" role="group" aria-label="보정 도구 선택">
           <button type="button" id="btn-tool-select" class="btn btn--tool btn--sm is-active" data-tool="select">
-            선택 · 반자동 보정
+            선택
           </button>
           <button type="button" id="btn-tool-rect" class="btn btn--tool btn--sm" data-tool="rect">
-            박스 추가
+            사각형
           </button>
           <button type="button" id="btn-tool-brush" class="btn btn--tool btn--sm" data-tool="brush">
             브러시
@@ -176,11 +189,11 @@
         </div>
 
         <div class="edit-history-group">
-          <button type="button" id="btn-undo" class="btn btn--ghost btn--sm" disabled title="되돌리기 (Ctrl+Z)">
-            ↶ 되돌리기
+          <button type="button" id="btn-undo" aria-label="되돌리기" class="btn btn--ghost btn--sm" disabled title="되돌리기 (Ctrl+Z)">
+            <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M9 5 3 11l6 6M4 11h10q6 0 6 7"/></svg>
           </button>
-          <button type="button" id="btn-redo" class="btn btn--ghost btn--sm" disabled title="다시 실행 (Ctrl+Y)">
-            ↷ 다시 실행
+          <button type="button" id="btn-redo" aria-label="다시 실행" class="btn btn--ghost btn--sm" disabled title="다시 실행 (Ctrl+Y)">
+            <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M15 5l6 6-6 6M20 11H10q-6 0-6 7"/></svg>
           </button>
         </div>
       </div>
@@ -188,21 +201,19 @@
       <div class="editor-layout">
         <!-- 좌측: 미리보기 Canvas 영역 -->
         <div class="canvas-stage">
-          <canvas id="preview-canvas" class="preview-canvas"></canvas>
-          <p class="canvas-hint text-muted">
-            초록 테두리(검정 채움): 마스킹 적용 · 주황 점선: 마스킹 해제 · <strong>박스 클릭 시 개별 켜기/끄기 가능</strong>
-          </p>
+          <canvas id="preview-canvas" class="preview-canvas" aria-label="마스킹 미리보기"></canvas>
+          <p class="canvas-hint text-muted"></p>
         </div>
 
         <!-- 우측: 유형별 토글 및 탐지 결과 개별 목록 패널 -->
         <aside class="editor-sidebar" data-panel="types">
           <div class="panel-switch" aria-label="편집 패널 선택" role="group">
-            <button class="btn" data-panel="types" aria-controls="type-panel" aria-pressed="true">유형 토글</button>
-            <button class="btn" data-panel="items" aria-controls="item-panel" aria-pressed="false">후보 목록</button>
+            <button class="btn" data-panel="types" aria-controls="type-panel" aria-pressed="true">유형별</button>
+            <button class="btn" data-panel="items" aria-controls="item-panel" aria-pressed="false">항목별</button>
           </div>
           <div class="sidebar-block" id="type-panel">
             <div class="sidebar-block__header">
-              <h3>유형별 토글 (즉시 반영)</h3>
+              <h3>모든 페이지</h3>
               <div class="btn-group">
                 <button type="button" id="btn-result-select-all" class="btn btn--ghost btn--sm">전체 선택</button>
                 <button type="button" id="btn-result-deselect-all" class="btn btn--ghost btn--sm">전체 해제</button>
@@ -213,7 +224,7 @@
 
           <div class="sidebar-block" id="item-panel">
             <div class="sidebar-block__header">
-              <h3>탐지 결과 개별 선택</h3>
+              <h3>현재 페이지</h3>
               <span id="active-count-badge" class="text-muted"></span>
             </div>
             <div id="detection-item-list" class="detection-item-list"></div>
@@ -226,8 +237,8 @@
     <section id="history-section" class="card history-card hidden">
       <div class="editor-toolbar">
         <div class="editor-toolbar__left">
-          <button type="button" id="btn-close-history" class="btn btn--secondary btn--sm">← 돌아가기</button>
-          <h2 class="history-title">최근 24시간 작업 이력</h2>
+          <button type="button" id="btn-close-history" class="btn btn--secondary btn--sm">← 이전</button>
+          <h2 class="history-title">작업 이력</h2>
           <span id="history-count-badge" class="count-pill"></span>
         </div>
         <div class="editor-toolbar__right">
@@ -235,7 +246,7 @@
         </div>
       </div>
       <p class="text-muted history-desc">
-        이 브라우저에서 수행한 작업만 표시됩니다. 보관하지 않은 작업은 원본·결과물이 서버에 남지 않아 다시 편집하거나 받을 수 없습니다.
+        이 브라우저의 최근 24시간 기록입니다. 보관한 결과만 다시 받을 수 있습니다.
       </p>
       <div id="history-list" class="history-list"></div>
     </section>
@@ -245,8 +256,7 @@
   <div id="loading-overlay" class="loading-overlay hidden" aria-live="polite">
     <div class="loading-box">
       <div class="spinner"></div>
-      <p id="loading-text">분석용 사본을 생성하고 개인정보를 탐지하는 중입니다...</p>
-      <span class="text-muted">문서 페이지 수에 따라 몇 초 정도 걸릴 수 있습니다.</span>
+      <p id="loading-text">개인정보를 찾고 있습니다…</p>
     </div>
   </div>
 

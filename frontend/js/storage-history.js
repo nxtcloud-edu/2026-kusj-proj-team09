@@ -118,22 +118,15 @@ function updateStorageProgress(ui, message, percent, tone = "progress") {
  * #53: 사용자가 "24시간 보관" 클릭 시
  * 1) 최종 결과물 합성 -> 2) upload-url 발급 -> 3) S3 Presigned POST 업로드(진행률 표시) -> 4) complete 호출
  */
-export async function saveMaskedResultFor24Hours(appState, ui, onError) {
+export async function saveMaskedResultFor24Hours(appState, ui) {
   if (!appState?.job) return;
 
   const jobId = String(appState.job.job_id || "");
-  if (jobId.startsWith("mock-")) {
-    const msg = "샘플(Mock) 결과는 서버에 보관할 수 없습니다. 실제 파일을 탐지한 뒤 이용해 주세요.";
-    updateStorageProgress(ui, msg, 0, "error");
-    if (typeof onError === "function") onError("MOCK_NOT_SUPPORTED", msg);
-    return;
-  }
-
   ui.btnSaveResult.disabled = true;
   ui.btnSaveResult.textContent = "보관 중...";
 
   try {
-    updateStorageProgress(ui, "보관할 최종 마스킹 결과물을 생성하는 중입니다...", 10);
+    updateStorageProgress(ui, "보관할 파일 준비 중…", 10);
 
     let exported;
     if (appState.job.file_type === "PDF") {
@@ -158,13 +151,13 @@ export async function saveMaskedResultFor24Hours(appState, ui, onError) {
     const safeFilename = buildMaskedFilename(appState.job, ext);
 
     // 1단계: Presigned POST 발급
-    updateStorageProgress(ui, "안전한 보관 업로드 주소를 발급받는 중입니다...", 45);
+    updateStorageProgress(ui, "업로드 준비 중…", 45);
     const uploadMeta = await requestResultUploadUrl(jobId, contentType, blob.size);
 
     // 2단계: S3 직접 POST 업로드 (진행률 45% -> 90%)
     await uploadFileToS3PresignedPost(uploadMeta.upload, blob, safeFilename, (percent) => {
       const mapped = 45 + Math.round(percent * 0.45);
-      updateStorageProgress(ui, `결과물을 암호화하여 보관 업로드 중입니다... (${percent}%)`, mapped);
+      updateStorageProgress(ui, `업로드 중 (${percent}%)`, mapped);
     });
 
     // 3단계: 백엔드 complete 확인 및 DB 기록
@@ -174,20 +167,19 @@ export async function saveMaskedResultFor24Hours(appState, ui, onError) {
     const remainText = formatRemainingTime(completed?.expires_at, false);
     updateStorageProgress(
       ui,
-      `24시간 보관 완료 (${remainText}) — 상단 [작업 이력]에서 다시 받을 수 있습니다.`,
+      `작업 이력에서 다시 받기 · ${remainText}`,
       100,
       "ok"
     );
     ui.btnSaveResult.textContent = "보관 완료";
     ui.btnSaveResult.classList.add("is-saved");
   } catch (err) {
-    const errMsg = err?.message || "결과물 보관 업로드에 실패했습니다. 잠시 후 다시 시도해 주세요.";
+    const errMsg = err?.message === "Failed to fetch"
+      ? "서버에 연결할 수 없습니다."
+      : err?.message || "잠시 후 다시 시도해 주세요.";
     updateStorageProgress(ui, `보관 실패: ${errMsg}`, 0, "error");
     ui.btnSaveResult.disabled = false;
-    ui.btnSaveResult.textContent = "24시간 보관 재시도";
-    if (typeof onError === "function") {
-      onError(err?.code || "STORAGE_ERROR", errMsg);
-    }
+    ui.btnSaveResult.textContent = "다시 보관";
   }
 }
 
@@ -223,7 +215,7 @@ function renderJobHistoryItems(jobs, ui, { showError, clearError }) {
   if (jobs.length === 0) {
     ui.historyList.innerHTML = `
       <p class="history-empty text-muted">
-        표시할 작업 이력이 없습니다. 문서나 이미지를 탐지하면 이곳에 최근 24시간 기록이 표시됩니다.
+        최근 24시간 동안 작업한 파일이 없습니다.
       </p>`;
     return;
   }
@@ -262,29 +254,16 @@ function renderJobHistoryItems(jobs, ui, { showError, clearError }) {
 
     headerRow.appendChild(title);
     headerRow.appendChild(statusBadge);
-    headerRow.appendChild(saveBadge);
+    if (!isExpired) headerRow.appendChild(saveBadge);
 
     const meta = document.createElement("p");
     meta.className = "history-item__meta text-muted";
-    meta.textContent =
-      `유형: ${typeLabel} (${job.page_count || 1}페이지) · 탐지 ${job.detected_count ?? 0}건 · ` +
-      `생성 ${formatDateTimeLocal(job.created_at)} · 남은 시간: ${remainText}`;
-
+    const details = [typeLabel, `${job.page_count || 1}페이지`, `탐지 ${job.detected_count ?? 0}건`];
+    if (job.created_at) details.push(formatDateTimeLocal(job.created_at));
+    if (!isExpired && job.expires_at) details.push(remainText);
+    meta.textContent = details.join(" · ");
     info.appendChild(headerRow);
     info.appendChild(meta);
-
-    // 상태별 안내 문구 (#48: 미보관 작업 안내 및 만료 표시)
-    if (isExpired) {
-      const note = document.createElement("p");
-      note.className = "history-item__note history-item__note--expired";
-      note.textContent = "보관 기간(24시간)이 만료되어 결과물을 다시 받을 수 없습니다.";
-      info.appendChild(note);
-    } else if (!isSaved) {
-      const note = document.createElement("p");
-      note.className = "history-item__note";
-      note.textContent = "보관하지 않은 작업입니다. 원본과 결과물이 서버에 없어 다시 편집하거나 받을 수 없습니다.";
-      info.appendChild(note);
-    }
 
     // 우측 액션 버튼 영역
     const actions = document.createElement("div");
@@ -298,7 +277,7 @@ function renderJobHistoryItems(jobs, ui, { showError, clearError }) {
       btnRedownload.addEventListener("click", async () => {
         clearError();
         btnRedownload.disabled = true;
-        btnRedownload.textContent = "URL 발급 중...";
+        btnRedownload.textContent = "준비 중…";
         try {
           const res = await fetchJobResultDownloadUrl(job.job_id);
           triggerPresignedDownload(res.download_url, res.filename);

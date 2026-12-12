@@ -15,7 +15,6 @@ import {
 import { prepareAnalysisPayload } from "./file-processor.js";
 import { fetchMaskTypes, postDetectionJob } from "./api.js";
 import {
-  createMockTestSession,
   getPageDetections,
   isDetectionActive,
   loadPdfDocument,
@@ -46,7 +45,6 @@ const els = {
   btnAcceptDisclaimer: document.getElementById("btn-accept-disclaimer"),
 
   uploadSection: document.getElementById("upload-section"),
-  lockBadge: document.getElementById("lock-badge"),
   dropZone: document.getElementById("drop-zone"),
   fileInput: document.getElementById("file-input"),
   btnSelectFile: document.getElementById("btn-select-file"),
@@ -61,7 +59,8 @@ const els = {
   rrnModeGroup: document.getElementById("rrn-mode-group"),
   maskTypeGrid: document.getElementById("mask-type-grid"),
 
-  btnMockPreview: document.getElementById("btn-mock-preview"),
+  typeCount: document.getElementById("type-count"),
+  pickerLabel: document.getElementById("picker-label"),
   btnStartDetect: document.getElementById("btn-start-detect"),
   loadingOverlay: document.getElementById("loading-overlay"),
 
@@ -113,10 +112,9 @@ let activeTool = "select"; // "select" | "rect" | "brush"
 let brushDiameter = 18;
 
 const TOOL_HINTS = {
-  select:
-    "초록: 적용 · 주황 점선: 해제 · 회색 점선: 텍스트 박스 · <strong>클릭으로 켜기/끄기·추가, 드래그로 텍스트 박스 일괄 스냅</strong>",
-  rect: "원하는 영역을 마우스나 손가락으로 <strong>드래그해 검은색 박스를 추가</strong>합니다. (파란 테두리)",
-  brush: "가릴 부분을 마우스나 손가락으로 <strong>문질러 자유롭게 칠합니다.</strong> 위 슬라이더로 굵기를 조절하세요.",
+  select: "박스를 눌러 가림을 바꾸거나, 드래그해 여러 글자를 선택하세요.",
+  rect: "드래그한 영역을 사각형으로 가립니다.",
+  brush: "가릴 부분을 문질러 칠하세요.",
 };
 
 function formatBytes(bytes) {
@@ -125,10 +123,19 @@ function formatBytes(bytes) {
 }
 
 function showError(code, message) {
-  els.errorTitle.textContent = code ? `오류 (${code})` : "안내";
-  els.errorMessage.textContent = message;
+  els.errorBanner.dataset.code = code || "";
+  els.errorTitle.textContent = "확인이 필요합니다";
+  els.errorMessage.textContent = message === "Failed to fetch"
+    ? "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    : message;
   els.errorBanner.classList.remove("hidden");
   els.errorBanner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function setLoading(busy) {
+  els.loadingOverlay.classList.toggle("hidden", !busy);
+  document.querySelector("main").inert = busy;
+  document.querySelector("header").inert = busy;
 }
 
 function clearError() {
@@ -138,16 +145,18 @@ function clearError() {
 
 function unlockUploadSection() {
   els.uploadSection.inert = false;
-  els.uploadSection.classList.remove("is-locked");
-  els.uploadSection.setAttribute("aria-disabled", "false");
   els.btnSelectFile.disabled = false;
-  els.lockBadge.textContent = "동의 완료";
-  els.lockBadge.classList.remove("badge--warn");
-  els.lockBadge.classList.add("badge--ok");
+  els.pickerLabel.textContent = "파일 찾기";
   els.disclaimerSection.classList.add("hidden");
+  if (document.activeElement === document.body) els.btnSelectFile.focus({ preventScroll: true });
 }
 
 function syncUploadTypeControls() {
+  const count = appState.enabledTypes.size;
+  els.typeCount.textContent = count + "개";
+  document.getElementById("mask-warning").classList.toggle("hidden", count > 0);
+  els.btnSelectAllTypes.disabled = count === appState.maskTypesMeta.length;
+  els.btnDeselectAllTypes.disabled = count === 0;
   const rrnEnabled = appState.enabledTypes.has("RRN");
   els.chkTypeRrn.checked = rrnEnabled;
   els.rrnModeGroup.querySelectorAll("input").forEach((radio) => {
@@ -164,6 +173,7 @@ function setActiveTool(tool) {
   activeTool = tool;
   [els.btnToolSelect, els.btnToolRect, els.btnToolBrush].forEach((btn) => {
     if (!btn) return;
+    btn.setAttribute("aria-pressed", String(btn.dataset.tool === tool));
     btn.classList.toggle("is-active", btn.dataset.tool === tool);
   });
 
@@ -172,7 +182,7 @@ function setActiveTool(tool) {
   els.previewCanvas.classList.add(`tool-${tool}`);
 
   if (els.canvasHint) {
-    els.canvasHint.innerHTML = TOOL_HINTS[tool] || TOOL_HINTS.select;
+    els.canvasHint.textContent = TOOL_HINTS[tool] || TOOL_HINTS.select;
   }
 
   if (appState.job) return refreshResultView();
@@ -216,6 +226,7 @@ async function renderUploadMaskTypes() {
       } else {
         appState.enabledTypes.delete(item.code);
       }
+      syncUploadTypeControls();
     });
 
     const span = document.createElement("span");
@@ -267,11 +278,17 @@ async function refreshResultView() {
 
   const allDetections = appState.job.detections || [];
   const countsByType = {};
+  const activeByType = {};
   allDetections.forEach((det) => {
+    if (isDetectionActive(det, appState)) activeByType[det.type] = (activeByType[det.type] || 0) + 1;
     countsByType[det.type] = (countsByType[det.type] || 0) + 1;
   });
 
-  els.resultTypeList.innerHTML = "";
+  const focused = document.activeElement;
+  const focusKey = focused.closest(".editor-sidebar") ? focused.dataset.focusKey : null;
+  els.resultTypeList.textContent = allDetections.length ? "" : "탐지된 정보가 없습니다. 사각형이나 브러시로 직접 가릴 수 있습니다.";
+  els.btnResultSelectAll.disabled = allDetections.every(det => isDetectionActive(det, appState));
+  els.btnResultDeselectAll.disabled = !allDetections.some(det => isDetectionActive(det, appState));
   appState.maskTypesMeta.forEach((meta) => {
     const count = countsByType[meta.code] || 0;
     if (count === 0) return;
@@ -287,7 +304,10 @@ async function refreshResultView() {
 
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
-    checkbox.checked = appState.enabledTypes.has(meta.code);
+    const activeCount = activeByType[meta.code] || 0;
+    checkbox.dataset.focusKey = "type-" + meta.code;
+    checkbox.checked = activeCount === count;
+    checkbox.indeterminate = activeCount > 0 && activeCount < count;
 
     checkbox.addEventListener("change", () => {
       pushUndoSnapshot(appState);
@@ -309,7 +329,7 @@ async function refreshResultView() {
 
     const pill = document.createElement("span");
     pill.className = "count-pill";
-    pill.textContent = `${count}건`;
+    pill.textContent = `${activeCount} / ${count}`;
 
     label.appendChild(checkbox);
     label.appendChild(text);
@@ -332,7 +352,8 @@ async function refreshResultView() {
         radio.name = "resultRrnMode";
         radio.value = m.value;
         radio.checked = appState.rrnMode === m.value;
-        radio.disabled = !appState.enabledTypes.has("RRN");
+        radio.dataset.focusKey = "rrn-" + m.value;
+        radio.disabled = activeCount === 0;
         radio.addEventListener("change", () => {
           if (radio.checked) {
             pushUndoSnapshot(appState);
@@ -353,7 +374,7 @@ async function refreshResultView() {
   });
 
   const pageDetections = getPageDetections(appState.job, appState.currentPage);
-  els.detectionItemList.innerHTML = "";
+  els.detectionItemList.textContent = pageDetections.length ? "" : "이 페이지에서 찾은 정보가 없습니다.";
   let activeTotal = 0;
   const seqByType = {};
 
@@ -370,6 +391,7 @@ async function refreshResultView() {
 
     const chk = document.createElement("input");
     chk.type = "checkbox";
+    chk.dataset.focusKey = "item-" + det.id;
     chk.checked = active;
 
     chk.addEventListener("change", () => {
@@ -393,6 +415,9 @@ async function refreshResultView() {
     els.detectionItemList.appendChild(itemRow);
   });
 
+  if (focusKey) {
+    document.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+  }
   els.activeCountBadge.textContent = `${activeTotal} / ${pageDetections.length} 적용`;
 }
 
@@ -401,17 +426,17 @@ async function openResultScreen(badgeText) {
   els.uploadSection.classList.add("hidden");
   els.resultSection.classList.remove("hidden");
   els.resultMetaBadge.textContent = badgeText;
+  document.querySelector('.panel-switch [data-panel="types"]').click();
+  window.scrollTo(0, 0);
   resetStorageUi(els);
   await setActiveTool("select");
 }
 
 async function handleFileSelected(file) {
   if (!file || !isDisclaimerAccepted()) return;
-  const version = ++selectionVersion;
-  clearError();
-  resetWorkState();
-  preparedPayload = null;
-  els.btnStartDetect.disabled = true;
+  clearSelectedFile();
+  const version = selectionVersion;
+  els.pickerLabel.textContent = "파일 확인 중…";
 
   try {
     const payload = await prepareAnalysisPayload(file);
@@ -433,26 +458,24 @@ async function handleFileSelected(file) {
     els.selectedFileName.textContent = file.name;
     if (payload.fileType === "IMAGE" && payload.analysis) {
       const a = payload.analysis;
-      els.selectedFileMeta.textContent =
-        `이미지 (${a.originalWidth}×${a.originalHeight}px, 원본 ${formatBytes(file.size)}) → ` +
-        `EXIF 제거 사본 (${a.analysisWidth}×${a.analysisHeight}px, ${formatBytes(a.copySize)})`;
+      els.selectedFileMeta.textContent = `${a.originalWidth} × ${a.originalHeight}px · ${formatBytes(file.size)}`;
     } else {
-      const pages = appState.pdfDoc?.numPages ?? "?";
-      els.selectedFileMeta.textContent = `PDF 문서 (${pages}페이지, ${formatBytes(file.size)}) · 원본 그대로 전송`;
+      els.selectedFileMeta.textContent = `PDF · ${pdfDoc.numPages}페이지 · ${formatBytes(file.size)}`;
     }
 
+    els.pickerLabel.textContent = "파일 변경";
     els.fileSummary.classList.remove("hidden");
     els.btnStartDetect.disabled = false;
   } catch (err) {
     if (version !== selectionVersion) return;
-    els.fileInput.value = "";
-    els.fileSummary.classList.add("hidden");
+    clearSelectedFile();
     showError(err.code, err.message);
   }
 }
 
 function clearSelectedFile() {
   selectionVersion++;
+  els.pickerLabel.textContent = "파일 찾기";
   resetWorkState();
   els.previewCanvas.width = 0;
   els.previewCanvas.height = 0;
@@ -469,7 +492,7 @@ function clearSelectedFile() {
 async function handleStartDetection() {
   if (!preparedPayload) return;
   clearError();
-  els.loadingOverlay.classList.remove("hidden");
+  setLoading(true);
   els.btnStartDetect.disabled = true;
 
   try {
@@ -477,30 +500,13 @@ async function handleStartDetection() {
     appState.job = jobResponse;
     appState.currentPage = 1;
     preparedPayload = null;
-    await openResultScreen(`탐지 완료 (총 ${jobResponse.summary?.detected_count ?? 0}건)`);
+    await openResultScreen(`${jobResponse.summary?.detected_count ?? jobResponse.detections?.length ?? 0}건 탐지`);
   } catch (err) {
     els.btnStartDetect.disabled = false;
     showError(err.code, err.message);
   } finally {
-    els.loadingOverlay.classList.add("hidden");
+    setLoading(false);
   }
-}
-
-async function handleMockPreview() {
-  clearError();
-  clearSelectedFile();
-  const version = selectionVersion;
-  const { bitmap, analysis, mockJob, sampleEdits } = await createMockTestSession();
-  if (version !== selectionVersion) {
-    bitmap.close();
-    return;
-  }
-  appState.originalBitmap = bitmap;
-  appState.analysis = analysis;
-  appState.job = mockJob;
-  appState.edits = sampleEdits;
-  appState.currentPage = 1;
-  await openResultScreen("Mock 미리보기 (반자동·수동 보정 및 원본 합성 검증)");
 }
 
 async function init() {
@@ -508,11 +514,12 @@ async function init() {
   els.uploadSection.inert = true;
   let uploadReady = false;
   const onConsentAccepted = () => {
+    els.uploadSection.classList.remove("hidden");
     if (uploadReady) {
       unlockUploadSection();
     } else {
       els.disclaimerSection.classList.add("hidden");
-      els.lockBadge.textContent = "마스킹 유형 준비 중…";
+      els.pickerLabel.textContent = "준비 중…";
     }
   };
 
@@ -525,6 +532,7 @@ async function init() {
     els.btnAcceptDisclaimer.addEventListener("click", () => {
       saveDisclaimerAccepted();
       onConsentAccepted();
+      window.scrollTo(0, 0);
     });
   }
 
@@ -568,13 +576,7 @@ async function init() {
   });
 
   // 파일 선택 & 드래그 앤 드롭
-  els.btnSelectFile.addEventListener("click", (e) => {
-    e.stopPropagation();
-    els.fileInput.click();
-  });
-  els.dropZone.addEventListener("click", () => {
-    if (isDisclaimerAccepted()) els.fileInput.click();
-  });
+  els.btnSelectFile.addEventListener("click", () => els.fileInput.click());
   els.fileInput.addEventListener("change", (e) => handleFileSelected(e.target.files?.[0]));
   els.dropZone.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -587,9 +589,11 @@ async function init() {
     if (isDisclaimerAccepted()) handleFileSelected(e.dataTransfer?.files?.[0]);
   });
 
-  els.btnClearFile.addEventListener("click", clearSelectedFile);
+  els.btnClearFile.addEventListener("click", () => {
+    clearSelectedFile();
+    els.btnSelectFile.focus();
+  });
   els.btnStartDetect.addEventListener("click", handleStartDetection);
-  els.btnMockPreview.addEventListener("click", handleMockPreview);
 
   // PDF 페이지 이동 버튼 (#44)
   els.btnPrevPage.addEventListener("click", () => {
@@ -629,7 +633,8 @@ async function init() {
   els.btnRedo?.addEventListener("click", triggerRedo);
 
   window.addEventListener("keydown", (e) => {
-    if (els.resultSection.classList.contains("hidden")) return;
+    if (els.resultSection.classList.contains("hidden") || !els.loadingOverlay.classList.contains("hidden")
+      || els.btnUndo.closest("[inert]")) return;
     if (!(e.ctrlKey || e.metaKey)) return;
     const key = e.key.toLowerCase();
     if (key === "z" && !e.shiftKey) {
@@ -662,6 +667,16 @@ async function init() {
     isHoldingOriginal = false;
     refreshResultView();
   };
+  els.btnHoldOriginal.addEventListener("keydown", (event) => {
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) startHold();
+    }
+  });
+  els.btnHoldOriginal.addEventListener("keyup", (event) => {
+    if (event.key === " " || event.key === "Enter") endHold();
+  });
+  els.btnHoldOriginal.addEventListener("blur", endHold);
   els.btnHoldOriginal.addEventListener("pointerdown", startHold);
   window.addEventListener("pointerup", endHold);
   window.addEventListener("pointercancel", endHold);
@@ -673,31 +688,41 @@ async function init() {
     if (!appState.job) return;
     clearError();
     els.btnDownloadMasked.disabled = true;
-    els.loadingOverlay.classList.remove("hidden");
+    setLoading(true);
     const loadingTextEl = document.getElementById("loading-text");
     const prevLoadingText = loadingTextEl.textContent;
 
     try {
       loadingTextEl.textContent =
         appState.job.file_type === "PDF"
-          ? "PDF 페이지를 이미지화하여 마스킹 결과를 생성하는 중입니다..."
-          : "원본 해상도로 마스킹 이미지를 합성하는 중입니다...";
+          ? "PDF를 만들고 있습니다…"
+          : "이미지를 만들고 있습니다…";
 
-      await exportAndDownloadMaskedResult(appState, (pageNum, totalPages, dpi) => {
-        loadingTextEl.textContent = `PDF 페이지 합성 중 (${pageNum} / ${totalPages} 페이지 · ${dpi} DPI)...`;
+      await exportAndDownloadMaskedResult(appState, (pageNum, totalPages) => {
+        loadingTextEl.textContent = `PDF 만드는 중 · ${pageNum} / ${totalPages}페이지`;
       });
     } catch (err) {
       showError("EXPORT_ERROR", err.message || "결과물 생성 중 오류가 발생했습니다.");
     } finally {
       loadingTextEl.textContent = prevLoadingText;
-      els.loadingOverlay.classList.add("hidden");
+      setLoading(false);
       els.btnDownloadMasked.disabled = false;
     }
   });
 
   // 24시간 결과 보관 업로드 (#53)
-  els.btnSaveResult?.addEventListener("click", () => {
-    saveMaskedResultFor24Hours(appState, els, showError);
+  els.btnSaveResult?.addEventListener("click", async () => {
+    clearError();
+    const layout = els.resultSection.querySelector(".editor-layout");
+    const tools = document.getElementById("edit-toolbar");
+    const toolbar = els.resultSection.querySelector(".editor-toolbar");
+    const controls = [layout, tools, toolbar, els.btnHistory];
+    controls.forEach(control => control.inert = true);
+    try {
+      await saveMaskedResultFor24Hours(appState, els);
+    } finally {
+      controls.forEach(control => control.inert = false);
+    }
   });
 
   // 새 파일 버튼
@@ -705,18 +730,18 @@ async function init() {
     clearSelectedFile();
     els.resultSection.classList.add("hidden");
     els.uploadSection.classList.remove("hidden");
+    els.btnSelectFile.focus();
   });
 
   // 작업 이력 화면 열기 / 새로고침 / 닫기 (#48)
   const openHistoryScreen = async () => {
-    if (!els.historySection.classList.contains("hidden")) {
-      await loadAndRenderJobHistory(els, { showError, clearError });
-      return;
-    }
+    els.btnHistory.classList.add("hidden");
+    els.disclaimerSection.classList.add("hidden");
     previousViewBeforeHistory = els.resultSection.classList.contains("hidden") ? "upload" : "result";
     els.uploadSection.classList.add("hidden");
     els.resultSection.classList.add("hidden");
     els.historySection.classList.remove("hidden");
+    els.btnCloseHistory.focus();
     await loadAndRenderJobHistory(els, { showError, clearError });
   };
 
@@ -727,7 +752,11 @@ async function init() {
   els.btnCloseHistory?.addEventListener("click", () => {
     clearError();
     els.historySection.classList.add("hidden");
-    if (previousViewBeforeHistory === "result" && appState.job) {
+    els.btnHistory.classList.remove("hidden");
+    els.btnHistory.focus();
+    if (!isDisclaimerAccepted()) {
+      els.disclaimerSection.classList.remove("hidden");
+    } else if (previousViewBeforeHistory === "result" && appState.job) {
       els.resultSection.classList.remove("hidden");
     } else {
       els.uploadSection.classList.remove("hidden");
