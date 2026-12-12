@@ -20,6 +20,7 @@ import {
   loadPdfDocument,
   renderPreviewCanvas,
 } from "./mask-controller.js";
+import { exportAndDownloadMaskedResult } from "./mask-exporter.js";
 
 // DOM 요소 참조 모음
 const els = {
@@ -59,6 +60,7 @@ const els = {
   pageIndicator: document.getElementById("page-indicator"),
   btnNextPage: document.getElementById("btn-next-page"),
   btnHoldOriginal: document.getElementById("btn-hold-original"),
+  btnDownloadMasked: document.getElementById("btn-download-masked"),
   previewCanvas: document.getElementById("preview-canvas"),
   resultTypeList: document.getElementById("result-type-list"),
   btnResultSelectAll: document.getElementById("btn-result-select-all"),
@@ -541,6 +543,33 @@ async function init() {
   els.btnHoldOriginal.addEventListener("pointerdown", startHold);
   window.addEventListener("pointerup", endHold);
   els.btnHoldOriginal.addEventListener("pointerleave", endHold);
+
+  // 결과 합성 및 다운로드 (#47 이미지 원본 해상도, #54 PDF 200 DPI 새 PDF 생성)
+  els.btnDownloadMasked?.addEventListener("click", async () => {
+    if (!appState.job) return;
+    clearError();
+    els.btnDownloadMasked.disabled = true;
+    els.loadingOverlay.classList.remove("hidden");
+    const prevLoadingText = document.getElementById("loading-text").textContent;
+
+    try {
+      document.getElementById("loading-text").textContent =
+        appState.job.file_type === "PDF"
+          ? "PDF 페이지를 이미지화하여 마스킹 결과를 생성하는 중입니다..."
+          : "원본 해상도로 마스킹 이미지를 합성하는 중입니다...";
+
+      await exportAndDownloadMaskedResult(appState, (pageNum, totalPages, dpi) => {
+        document.getElementById("loading-text").textContent =
+          `PDF 페이지 합성 중 (${pageNum} / ${totalPages} 페이지 · ${dpi} DPI)...`;
+      });
+    } catch (err) {
+      showError("EXPORT_ERROR", err.message || "결과물 생성 중 오류가 발생했습니다.");
+    } finally {
+      document.getElementById("loading-text").textContent = prevLoadingText;
+      els.loadingOverlay.classList.add("hidden");
+      els.btnDownloadMasked.disabled = false;
+    }
+  });
 
   // 새 파일 버튼
   els.btnNewFile.addEventListener("click", () => {

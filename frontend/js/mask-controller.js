@@ -394,7 +394,11 @@ export async function createMockTestSession() {
   // 4. 사용자 수동 보정 영역(파란 테두리) 구분 표시 예시용 텍스트
   ctx.fillStyle = "#475569";
   ctx.font = "28px Malgun Gothic, sans-serif";
-  ctx.fillText("추가 비고(수동 보정 영역 예시): 사내 보안 등급 1급", 96, 935);
+  const editPrefix = "추가 비고(수동 보정 영역 예시): ";
+  const editSecret = "사내 보안 등급 1급";
+  ctx.fillText(editPrefix + editSecret, 96, 935);
+  const editStartX = Math.floor(96 + ctx.measureText(editPrefix).width - 6);
+  const editWidth = Math.ceil(ctx.measureText(editSecret).width + 12);
 
   const bitmap = await createImageBitmap(offCanvas);
   offCanvas.width = 0;
@@ -426,12 +430,13 @@ export async function createMockTestSession() {
   };
 
   // 원본 픽셀 기준 사용자 보정 영역(파란 테두리) 1건 포함
+  // 원본 픽셀 기준 사용자 보정 영역(파란 테두리) 1건 포함
   const sampleEdits = [
     {
       id: "e1",
       page: 1,
       kind: "RECT",
-      rect: { x: 525, y: 904, w: 265, h: 42 },
+      rect: { x: editStartX, y: 904, w: editWidth, h: 42 },
     },
   ];
 
