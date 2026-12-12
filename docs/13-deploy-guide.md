@@ -60,7 +60,9 @@ Invoke-RestMethod 'https://mgzull8te6.execute-api.us-east-1.amazonaws.com/health
 
 ### 공유 MySQL과 서버 환경 파일 (#5 · #9)
 
-팀에 할당된 공유 MySQL 데이터베이스는 **`db_18`**입니다. 로컬에서 백엔드를 실행할 때는 저장소 루트의 `.env`를 사용합니다. 아래 자리표시자는 팀에서 별도로 받은 값으로 채우고 파일은 Git에서 제외합니다.
+기존 팀 EC2에는 DB 환경 파일과 RDS CA가 설치되어 있고 서비스 계정의 TLS 접속도 검증했습니다. **코드만 재배포할 때는 위의 대상별 명령만 실행하세요.** 새 개발 PC에서도 기존 서버를 재배포하는 데에는 환경 파일 생성이나 업로드가 필요하지 않습니다. [공유 DB 검증 기록](../infra/docs/5-shared-mysql.md)
+
+서버 환경을 처음 설치하는 경우에는 저장소 루트의 비공개 `.env`에 아래 네 항목을 준비합니다. `DB_HOST`는 팀의 `us-east-1` RDS DNS 이름이고, DB 이름은 `db_18`입니다. 각 값을 한 줄에 따옴표나 URL 인코딩 없이 입력합니다. 실제 값은 Git, 명령행, 이슈 및 로그에서 제외합니다.
 
 ```dotenv
 DB_HOST=<공유 RDS 엔드포인트 DNS>
@@ -69,35 +71,18 @@ DB_PASSWORD=<팀 DB 비밀번호>
 DB_NAME=db_18
 ```
 
-포트 기본값은 3306입니다. 개별 변수를 쓸 때는 우선순위가 높은 기존 `DATABASE_URL`을 비웁니다. `DB_SSL_CA`에는 백엔드가 실행되는 호스트의 RDS CA 번들 절대 경로를 지정합니다. 호스트 이름 검증을 위해 `DB_HOST`에는 인증서와 일치하는 RDS DNS 이름을 사용합니다. [백엔드 로컬 설정](../ec2-backend/README.md)
+팀이 확인한 SSH 호스트 키가 로컬 `known_hosts`에 등록되어 있고, EC2의 `/etc/kusj`가 `root:kusj 750`으로 준비됐는지 확인합니다. 저장소 루트에서 다음 순서로 실행합니다.
 
-**EC2에서는 systemd가 별도 파일 `/etc/kusj/backend.env`를 읽습니다.** 코드 배포는 루트 `.env`를 전송하지 않습니다. 새 서버를 준비하거나 설정을 교체할 때만 다음 절차를 수행합니다.
+```powershell
+.\infra\ec2\new-team-env.ps1 -SourceEnv .env
+.\infra\scripts\push-backend-env.ps1 -InstanceId i-024cd28c383781dac
+```
 
-1. `%USERPROFILE%\.kusj\backend.env`를 저장소 밖에서 준비합니다. 위 네 항목과 아래 운영 설정을 `KEY=value` 형식으로 입력합니다. `DB_SSL_CA`는 EC2에 설치한 `us-east-1` RDS CA 번들의 실제 경로로 맞추고 서비스 사용자 `kusj`가 읽을 수 있게 합니다.
+1. 생성기는 사용자명·비밀번호를 인코딩해 `DATABASE_URL`을 조립하고, 현재 Windows 사용자만 읽을 수 있는 `%USERPROFILE%\.kusj\backend.env`에 운영 설정과 함께 저장합니다. 이미 파일이 있으면 생성을 중단합니다.
+2. 설치기는 SSH 표준 입력으로 환경 파일을 전달하고 EC2에서 공식 리전 CA를 받습니다. systemd가 읽는 파일은 `/etc/kusj/backend.env`이고 인증서 경로는 `DB_SSL_CA=/etc/kusj/us-east-1-bundle.pem`입니다. 두 파일 모두 `root:kusj 640`으로 설치합니다. 이후 백엔드 배포 명령이 서비스 유닛 설치와 재시작을 담당합니다.
+3. **설정을 바꿀 때** 기존 서버 파일과 내용이 다르면 설치기가 교체 전에 중단합니다. 기존 파일을 보존하고 담당자와 변경 대상·복구본을 확인한 뒤 교체하세요. 변경 뒤에는 서비스 계정으로 TLS 접속을 재검증하고 백엔드를 재시작한 후 Gateway의 `/health`를 확인합니다. [환경 설치 및 읽기 전용 DB 검증 명령](../infra/docs/9-env-injection.md)
 
-   ```dotenv
-   DB_SSL_CA=/etc/ssl/certs/rds-bundle.pem
-   AWS_REGION=us-east-1
-   LAMBDA_FUNCTION_NAME=kusj-dl-18-detect-worker
-   S3_BUCKET=kusj-dl-18-results
-   CORS_ALLOW_ORIGINS=https://main.dnll8yggcu2wb.amplifyapp.com
-   ```
-
-   새 EC2에서 위 예시 경로를 쓸 경우 다음 명령으로 AWS의 리전별 CA 번들을 설치합니다. 이미 운영 중인 서버에서는 기존 `DB_SSL_CA` 경로를 확인하세요.
-
-   ```powershell
-   ssh -i $key "ec2-user@$ec2Dns" 'tmp=$(mktemp) && curl -fsS https://truststore.pki.rds.amazonaws.com/us-east-1/us-east-1-bundle.pem -o $tmp && sudo install -m 644 $tmp /etc/ssl/certs/rds-bundle.pem && rm -f $tmp'
-   ```
-
-2. 환경 파일을 설치하고 백엔드를 배포합니다. 업로드 도구의 이전 버전에서 네 DB 항목을 모두 채웠는데도 `DATABASE_URL is empty`가 뜨면 그 버전의 `-AllowEmptyDatabaseUrl` 옵션을 추가하세요. EC2의 파일 권한은 `root:kusj 640`입니다. 실제 값은 명령행·로그·이슈에 붙여 넣지 않습니다.
-
-   ```powershell
-   .\infra\scripts\push-backend-env.ps1 -InstallUnit
-   .\infra\scripts\deploy.ps1 -Target backend
-   .\infra\scripts\status.ps1
-   ```
-
-3. `/health`에서 DB 연결을 확인한 뒤 합성 파일로 작업 이력까지 확인합니다. 이력이 실패하면 `db_18`에 필요한 테이블과 팀 계정 권한을 확인합니다. [테이블 정의](../ec2-backend/schema.sql)
+DB 연결 확인 후 합성 파일로 작업 이력까지 점검하세요. 이력이 실패하면 `db_18`의 테이블과 팀 계정 권한을 확인합니다. [테이블 정의](../ec2-backend/schema.sql) · [백엔드 테스트와 검증 범위](./39-backend-tests.md)
 
 ## 실패 원인 찾기
 
