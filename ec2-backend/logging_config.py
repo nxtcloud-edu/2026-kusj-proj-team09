@@ -47,6 +47,10 @@ def reset_audit_context(endpoint: str = "-") -> None:
     )
 
 
+def set_audit_endpoint(endpoint: str) -> None:
+    _get_or_init_context()["endpoint"] = endpoint
+
+
 def set_audit_job_id(job_id: Optional[str]) -> None:
     """작업 생성 직후 현재 요청의 job_id를 감사 로그 컨텍스트에 기록합니다."""
     ctx = _get_or_init_context()
@@ -108,6 +112,9 @@ def setup_sanitized_logging() -> logging.Logger:
     access_logger.handlers.clear()
     access_logger.disabled = True
     access_logger.propagate = False
+
+    # Parser diagnostics can embed bytes from a malformed request.
+    logging.getLogger("python_multipart.multipart").disabled = True
 
     return logger
 

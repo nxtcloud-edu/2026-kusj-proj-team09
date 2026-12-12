@@ -391,11 +391,17 @@ async def complete_result_upload(
         )
 
     head_content_type = str(head_meta.get("ContentType") or "").split(";")[0].strip().lower()
-    if head_content_type and head_content_type not in ALLOWED_CONTENT_TYPE_TO_EXT:
+    extension = found_key.rsplit(".", 1)[-1]
+    if extension == "jpeg":  # Existing result keys can use either JPEG extension.
+        extension = "jpg"
+    if (
+        ALLOWED_CONTENT_TYPE_TO_EXT.get(head_content_type) != extension
+        or head_meta.get("ServerSideEncryption") != "AES256"
+    ):
         raise ResultStorageError(
             400,
             "INVALID_RESULT",
-            "업로드된 결과물의 파일 형식이 허용되지 않습니다.",
+            "업로드된 결과물의 형식 또는 암호화 설정이 올바르지 않습니다.",
         )
 
     saved = _db_save_result_metadata(

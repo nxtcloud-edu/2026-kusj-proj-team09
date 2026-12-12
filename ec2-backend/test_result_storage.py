@@ -217,6 +217,7 @@ class TestResultStorageApi(unittest.TestCase):
         mock_s3.head_object.return_value = {
             "ContentLength": 2483021,
             "ContentType": "application/pdf",
+            "ServerSideEncryption": "AES256",
         }
 
         with (
@@ -279,7 +280,8 @@ class TestResultStorageApi(unittest.TestCase):
                 patch.object(result_storage.db, "get_db", return_value=(connection for connection in [conn])),
                 patch.object(result_storage, "_get_s3_client") as s3,
             ):
-                s3.return_value.head_object.return_value = {"ContentLength": 1, "ContentType": "application/pdf"}
+                s3.return_value.head_object.return_value = {"ContentLength": 1, "ContentType": "application/pdf",
+                                                           "ServerSideEncryption": "AES256"}
                 res = self.client.post(
                     f"/api/v1/jobs/{self.JOB_READY_ID}/result/complete",
                     headers={"X-Client-Id": self.OWNER_ID},
@@ -308,12 +310,30 @@ class TestResultStorageApi(unittest.TestCase):
                     get_db.side_effect = RuntimeError("database unavailable")
                 if failure == "commit failed":
                     conn.commit.side_effect = RuntimeError("commit failed")
-                s3.return_value.head_object.return_value = {"ContentLength": 1}
+                s3.return_value.head_object.return_value = {"ContentLength": 1, "ContentType": "application/pdf",
+                                                           "ServerSideEncryption": "AES256"}
                 res = self.client.post(
                     f"/api/v1/jobs/{self.JOB_READY_ID}/result/complete",
                     headers={"X-Client-Id": self.OWNER_ID},
                 )
                 self.assertEqual((res.status_code, res.json()["error"]["code"]), (500, "INTERNAL_ERROR"))
+
+    def test_complete_rejects_policy_mismatch_before_db_save(self):
+        with (
+            patch.dict(os.environ, {"S3_BUCKET": "test-results"}),
+            patch.object(result_storage, "_db_get_job", side_effect=self.repo.get_job),
+            patch.object(result_storage, "_get_s3_client") as s3,
+            patch.object(result_storage, "_db_save_result_metadata") as save,
+        ):
+            for mime, encryption in [("image/png", "AES256"), ("", "AES256"), ("application/pdf", "aws:kms")]:
+                with self.subTest(mime=mime, encryption=encryption):
+                    s3.return_value.head_object.return_value = {
+                        "ContentLength": 1, "ContentType": mime, "ServerSideEncryption": encryption,
+                    }
+                    response = self.client.post(f"/api/v1/jobs/{self.JOB_READY_ID}/result/complete",
+                                                headers={"X-Client-Id": self.OWNER_ID})
+                    self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "INVALID_RESULT"))
+            save.assert_not_called()
 
     def test_missing_bucket_configuration(self):
         with (
