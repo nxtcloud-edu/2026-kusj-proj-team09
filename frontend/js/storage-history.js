@@ -206,10 +206,7 @@ export async function loadAndRenderJobHistory(ui, { showError, clearError }) {
     const data = await fetchJobsHistory(20);
     jobs = Array.isArray(data?.jobs) ? data.jobs : [];
   } catch (err) {
-    ui.historyList.innerHTML = `
-      <div class="history-empty">
-        <p class="text-muted">작업 이력을 불러오지 못했습니다: ${err?.message || "네트워크 오류"}</p>
-      </div>`;
+    ui.historyList.textContent = "작업 이력을 불러오지 못했습니다.";
     showError(err?.code || "HISTORY_ERROR", err?.message || "작업 이력 조회에 실패했습니다.");
     return;
   }
