@@ -155,6 +155,36 @@
         </div>
       </div>
 
+      <!-- 반자동·수동 보정 도구 및 통합 Undo/Redo 바 (#45, #46) -->
+      <div id="edit-toolbar" class="edit-toolbar">
+        <div class="edit-tool-group" role="group" aria-label="보정 도구 선택">
+          <button type="button" id="btn-tool-select" class="btn btn--tool btn--sm is-active" data-tool="select">
+            선택 · 반자동 보정
+          </button>
+          <button type="button" id="btn-tool-rect" class="btn btn--tool btn--sm" data-tool="rect">
+            박스 추가
+          </button>
+          <button type="button" id="btn-tool-brush" class="btn btn--tool btn--sm" data-tool="brush">
+            브러시
+          </button>
+        </div>
+
+        <div id="brush-size-wrap" class="brush-control hidden">
+          <label for="input-brush-size" class="text-muted">브러시 굵기</label>
+          <input type="range" id="input-brush-size" min="6" max="48" step="2" value="18" />
+          <span id="brush-size-value" class="count-pill">18px</span>
+        </div>
+
+        <div class="edit-history-group">
+          <button type="button" id="btn-undo" class="btn btn--ghost btn--sm" disabled title="되돌리기 (Ctrl+Z)">
+            ↶ 되돌리기
+          </button>
+          <button type="button" id="btn-redo" class="btn btn--ghost btn--sm" disabled title="다시 실행 (Ctrl+Y)">
+            ↷ 다시 실행
+          </button>
+        </div>
+      </div>
+
       <div class="editor-layout">
         <!-- 좌측: 미리보기 Canvas 영역 -->
         <div class="canvas-stage">

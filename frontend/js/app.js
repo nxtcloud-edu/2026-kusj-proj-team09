@@ -1,6 +1,8 @@
 /**
  * app.js
- * - #42 업로드 UI + #43 유형·개별 토글 + #44 마스킹 미리보기(PDF 페이지 이동, 좌표 스케일, 구분 표시)
+ * - #42 업로드 UI + #43 유형·개별 토글 + #44 마스킹 미리보기
+ * - #45 반자동 보정 + #46 수동 보정·통합 Undo/Redo
+ * - #47/#54 이미지·PDF 합성 다운로드 + #53 24시간 결과 보관 + #48 작업 이력·삭제 UI
  */
 
 import {
@@ -15,7 +17,6 @@ import { fetchMaskTypes, postDetectionJob } from "./api.js";
 import {
   createMockTestSession,
   getPageDetections,
-  hitTestDetection,
   isDetectionActive,
   loadPdfDocument,
   renderPreviewCanvas,
@@ -26,8 +27,15 @@ import {
   resetStorageUi,
   saveMaskedResultFor24Hours,
 } from "./storage-history.js";
+import {
+  attachCanvasEditor,
+  canRedo,
+  canUndo,
+  pushUndoSnapshot,
+  redoEdit,
+  undoEdit,
+} from "./mask-editor.js";
 
-// DOM 요소 참조 모음
 const els = {
   errorBanner: document.getElementById("error-banner"),
   errorTitle: document.getElementById("error-title"),
@@ -66,7 +74,22 @@ const els = {
   btnNextPage: document.getElementById("btn-next-page"),
   btnHoldOriginal: document.getElementById("btn-hold-original"),
   btnDownloadMasked: document.getElementById("btn-download-masked"),
+  btnSaveResult: document.getElementById("btn-save-result"),
+  storageStatusBar: document.getElementById("storage-status-bar"),
+  storageStatusText: document.getElementById("storage-status-text"),
+  storageProgressFill: document.getElementById("storage-progress-fill"),
+
+  btnToolSelect: document.getElementById("btn-tool-select"),
+  btnToolRect: document.getElementById("btn-tool-rect"),
+  btnToolBrush: document.getElementById("btn-tool-brush"),
+  brushSizeWrap: document.getElementById("brush-size-wrap"),
+  inputBrushSize: document.getElementById("input-brush-size"),
+  brushSizeValue: document.getElementById("brush-size-value"),
+  btnUndo: document.getElementById("btn-undo"),
+  btnRedo: document.getElementById("btn-redo"),
+
   previewCanvas: document.getElementById("preview-canvas"),
+  canvasHint: document.querySelector(".canvas-hint"),
   resultTypeList: document.getElementById("result-type-list"),
   btnResultSelectAll: document.getElementById("btn-result-select-all"),
   btnResultDeselectAll: document.getElementById("btn-result-deselect-all"),
@@ -74,12 +97,6 @@ const els = {
   activeCountBadge: document.getElementById("active-count-badge"),
 
   btnHistory: document.getElementById("btn-history"),
-
-  btnSaveResult: document.getElementById("btn-save-result"),
-  storageStatusBar: document.getElementById("storage-status-bar"),
-  storageStatusText: document.getElementById("storage-status-text"),
-  storageProgressFill: document.getElementById("storage-progress-fill"),
-
   historySection: document.getElementById("history-section"),
   btnCloseHistory: document.getElementById("btn-close-history"),
   btnRefreshHistory: document.getElementById("btn-refresh-history"),
@@ -91,6 +108,15 @@ let preparedPayload = null;
 let isHoldingOriginal = false;
 let typeLabelMap = {};
 let previousViewBeforeHistory = "upload";
+let activeTool = "select"; // "select" | "rect" | "brush"
+let brushDiameter = 18;
+
+const TOOL_HINTS = {
+  select:
+    "초록: 적용 · 주황 점선: 해제 · 회색 점선: 텍스트 박스 · <strong>클릭으로 켜기/끄기·추가, 드래그로 텍스트 박스 일괄 스냅</strong>",
+  rect: "원하는 영역을 마우스나 손가락으로 <strong>드래그해 검은색 박스를 추가</strong>합니다. (파란 테두리)",
+  brush: "가릴 부분을 마우스나 손가락으로 <strong>문질러 자유롭게 칠합니다.</strong> 위 슬라이더로 굵기를 조절하세요.",
+};
 
 function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -130,6 +156,31 @@ function syncUploadTypeControls() {
   els.maskTypeGrid.querySelectorAll('input[type="checkbox"]').forEach((chk) => {
     chk.checked = appState.enabledTypes.has(chk.value);
   });
+}
+
+function setActiveTool(tool) {
+  activeTool = tool;
+  [els.btnToolSelect, els.btnToolRect, els.btnToolBrush].forEach((btn) => {
+    if (!btn) return;
+    btn.classList.toggle("is-active", btn.dataset.tool === tool);
+  });
+
+  els.brushSizeWrap?.classList.toggle("hidden", tool !== "brush");
+  els.previewCanvas.classList.remove("tool-select", "tool-rect", "tool-brush");
+  els.previewCanvas.classList.add(`tool-${tool}`);
+
+  if (els.canvasHint) {
+    els.canvasHint.innerHTML = TOOL_HINTS[tool] || TOOL_HINTS.select;
+  }
+
+  if (appState.job) {
+    refreshResultView();
+  }
+}
+
+function updateUndoRedoButtons() {
+  if (els.btnUndo) els.btnUndo.disabled = !canUndo(appState);
+  if (els.btnRedo) els.btnRedo.disabled = !canRedo(appState);
 }
 
 async function renderUploadMaskTypes() {
@@ -187,9 +238,6 @@ function setAllUploadTypes(selectAll) {
   syncUploadTypeControls();
 }
 
-/**
- * PDF 멀티 페이지 이동 컨트롤 UI 갱신 (#44)
- */
 function updatePageControls() {
   const totalPages = appState.job?.page_count || appState.pdfDoc?.numPages || 1;
   if (appState.job?.file_type === "PDF" && totalPages > 1) {
@@ -202,29 +250,26 @@ function updatePageControls() {
   }
 }
 
-/**
- * 결과 화면의 Canvas와 우측 패널(유형별 건수·토글 + 현재 페이지 개별 탐지 목록)을 최신 상태로 갱신합니다.
- */
 async function refreshResultView() {
   if (!appState.job) return;
 
   updatePageControls();
+  updateUndoRedoButtons();
+  syncUploadTypeControls();
 
-  // 1. 미리보기 Canvas 비동기 렌더링 (이미지 또는 PDF.js 페이지)
   await renderPreviewCanvas(els.previewCanvas, appState, {
     pageNumber: appState.currentPage,
     showOriginal: isHoldingOriginal,
     typeLabels: typeLabelMap,
+    showTextBoxes: activeTool === "select",
   });
 
-  // 전체 문서 기준 유형별 탐지 건수 집계 (#44: 유형별 탐지 건수 표시)
   const allDetections = appState.job.detections || [];
   const countsByType = {};
   allDetections.forEach((det) => {
     countsByType[det.type] = (countsByType[det.type] || 0) + 1;
   });
 
-  // 2. 우측 [유형별 토글 및 건수] 목록 렌더링
   els.resultTypeList.innerHTML = "";
   appState.maskTypesMeta.forEach((meta) => {
     const count = countsByType[meta.code] || 0;
@@ -244,6 +289,7 @@ async function refreshResultView() {
     checkbox.checked = appState.enabledTypes.has(meta.code);
 
     checkbox.addEventListener("change", () => {
+      pushUndoSnapshot(appState);
       if (checkbox.checked) {
         appState.enabledTypes.add(meta.code);
       } else {
@@ -254,7 +300,6 @@ async function refreshResultView() {
           appState.toggles.delete(det.id);
         }
       });
-      syncUploadTypeControls();
       refreshResultView();
     });
 
@@ -289,8 +334,8 @@ async function refreshResultView() {
         radio.disabled = !appState.enabledTypes.has("RRN");
         radio.addEventListener("change", () => {
           if (radio.checked) {
+            pushUndoSnapshot(appState);
             appState.rrnMode = m.value;
-            syncUploadTypeControls();
             refreshResultView();
           }
         });
@@ -306,7 +351,6 @@ async function refreshResultView() {
     els.resultTypeList.appendChild(row);
   });
 
-  // 3. 현재 페이지의 [탐지 결과 개별 선택] 목록 렌더링
   const pageDetections = getPageDetections(appState.job, appState.currentPage);
   els.detectionItemList.innerHTML = "";
   let activeTotal = 0;
@@ -328,6 +372,7 @@ async function refreshResultView() {
     chk.checked = active;
 
     chk.addEventListener("change", () => {
+      pushUndoSnapshot(appState);
       appState.toggles.set(det.id, chk.checked);
       refreshResultView();
     });
@@ -356,12 +401,10 @@ async function openResultScreen(badgeText) {
   els.resultSection.classList.remove("hidden");
   els.resultMetaBadge.textContent = badgeText;
   resetStorageUi(els);
+  setActiveTool("select");
   await refreshResultView();
 }
 
-/**
- * 파일 선택 및 사본 생성 처리 (#42 + #44 PDF.js 로드)
- */
 async function handleFileSelected(file) {
   if (!file) return;
   clearError();
@@ -376,7 +419,6 @@ async function handleFileSelected(file) {
     appState.analysis = payload.analysis;
     preparedPayload = payload;
 
-    // PDF인 경우 미리보기 렌더링을 위해 PDF.js로 원본 문서도 메모리에 로드
     if (payload.fileType === "PDF") {
       appState.pdfDoc = await loadPdfDocument(file);
     }
@@ -430,9 +472,6 @@ async function handleStartDetection() {
   }
 }
 
-/**
- * 로컬 Mock 데이터로 미리보기·좌표 스케일(축소 사본 -> 원본)·구분 표시 검증
- */
 async function handleMockPreview() {
   clearError();
   resetWorkState();
@@ -442,7 +481,7 @@ async function handleMockPreview() {
   appState.job = mockJob;
   appState.edits = sampleEdits;
   appState.currentPage = 1;
-  await openResultScreen("Mock 미리보기 (0.5배 축소 사본 좌표 → 원본 일치 검증)");
+  await openResultScreen("Mock 미리보기 (반자동·수동 보정 및 원본 합성 검증)");
 }
 
 async function init() {
@@ -466,8 +505,9 @@ async function init() {
   els.btnSelectAllTypes.addEventListener("click", () => setAllUploadTypes(true));
   els.btnDeselectAllTypes.addEventListener("click", () => setAllUploadTypes(false));
 
-  // 결과 화면: 전체 선택 / 전체 해제
+  // 결과 화면: 전체 선택 / 전체 해제 (통합 Undo 포함)
   const setAllResultTypes = (selectAll) => {
+    pushUndoSnapshot(appState);
     setAllUploadTypes(selectAll);
     appState.toggles.clear();
     refreshResultView();
@@ -532,21 +572,50 @@ async function init() {
     }
   });
 
-  // Canvas 위 탐지 영역 직접 클릭 시 개별 켜기·끄기
-  els.previewCanvas.addEventListener("click", (e) => {
-    if (!appState.job) return;
-    const rect = els.previewCanvas.getBoundingClientRect();
-    const scaleToCanvasX = els.previewCanvas.width / rect.width;
-    const scaleToCanvasY = els.previewCanvas.height / rect.height;
-    const canvasX = (e.clientX - rect.left) * scaleToCanvasX;
-    const canvasY = (e.clientY - rect.top) * scaleToCanvasY;
+  // 보정 도구 선택 및 브러시 굵기 조절 (#45, #46)
+  els.btnToolSelect?.addEventListener("click", () => setActiveTool("select"));
+  els.btnToolRect?.addEventListener("click", () => setActiveTool("rect"));
+  els.btnToolBrush?.addEventListener("click", () => setActiveTool("brush"));
 
-    const hit = hitTestDetection(canvasX, canvasY, els.previewCanvas, appState, appState.currentPage);
-    if (hit) {
-      const current = isDetectionActive(hit, appState);
-      appState.toggles.set(hit.id, !current);
-      refreshResultView();
+  els.inputBrushSize?.addEventListener("input", () => {
+    brushDiameter = Number(els.inputBrushSize.value) || 18;
+    if (els.brushSizeValue) {
+      els.brushSizeValue.textContent = `${brushDiameter}px`;
     }
+  });
+
+  // 통합 Undo / Redo 버튼 및 단축키 (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) (#46)
+  const triggerUndo = () => {
+    if (undoEdit(appState)) refreshResultView();
+  };
+  const triggerRedo = () => {
+    if (redoEdit(appState)) refreshResultView();
+  };
+  els.btnUndo?.addEventListener("click", triggerUndo);
+  els.btnRedo?.addEventListener("click", triggerRedo);
+
+  window.addEventListener("keydown", (e) => {
+    if (els.resultSection.classList.contains("hidden")) return;
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const key = e.key.toLowerCase();
+    if (key === "z" && !e.shiftKey) {
+      e.preventDefault();
+      triggerUndo();
+    } else if (key === "y" || (key === "z" && e.shiftKey)) {
+      e.preventDefault();
+      triggerRedo();
+    }
+  });
+
+  // Canvas 포인터 기반 반자동·수동 보정 엔진 연결 (#45, #46)
+  attachCanvasEditor({
+    canvas: els.previewCanvas,
+    state: appState,
+    getTool: () => activeTool,
+    getBrushDiameter: () => brushDiameter,
+    onStateMutated: () => {
+      refreshResultView();
+    },
   });
 
   // "원본 보기" 누르고 있는 동안만 채우기 끄기 (#44)
@@ -563,31 +632,36 @@ async function init() {
   window.addEventListener("pointerup", endHold);
   els.btnHoldOriginal.addEventListener("pointerleave", endHold);
 
-  // 결과 합성 및 다운로드 (#47 이미지 원본 해상도, #54 PDF 200 DPI 새 PDF 생성)
+  // 결과 합성 및 다운로드 (#47, #54)
   els.btnDownloadMasked?.addEventListener("click", async () => {
     if (!appState.job) return;
     clearError();
     els.btnDownloadMasked.disabled = true;
     els.loadingOverlay.classList.remove("hidden");
-    const prevLoadingText = document.getElementById("loading-text").textContent;
+    const loadingTextEl = document.getElementById("loading-text");
+    const prevLoadingText = loadingTextEl.textContent;
 
     try {
-      document.getElementById("loading-text").textContent =
+      loadingTextEl.textContent =
         appState.job.file_type === "PDF"
           ? "PDF 페이지를 이미지화하여 마스킹 결과를 생성하는 중입니다..."
           : "원본 해상도로 마스킹 이미지를 합성하는 중입니다...";
 
       await exportAndDownloadMaskedResult(appState, (pageNum, totalPages, dpi) => {
-        document.getElementById("loading-text").textContent =
-          `PDF 페이지 합성 중 (${pageNum} / ${totalPages} 페이지 · ${dpi} DPI)...`;
+        loadingTextEl.textContent = `PDF 페이지 합성 중 (${pageNum} / ${totalPages} 페이지 · ${dpi} DPI)...`;
       });
     } catch (err) {
       showError("EXPORT_ERROR", err.message || "결과물 생성 중 오류가 발생했습니다.");
     } finally {
-      document.getElementById("loading-text").textContent = prevLoadingText;
+      loadingTextEl.textContent = prevLoadingText;
       els.loadingOverlay.classList.add("hidden");
       els.btnDownloadMasked.disabled = false;
     }
+  });
+
+  // 24시간 결과 보관 업로드 (#53)
+  els.btnSaveResult?.addEventListener("click", () => {
+    saveMaskedResultFor24Hours(appState, els, showError);
   });
 
   // 새 파일 버튼
@@ -595,11 +669,6 @@ async function init() {
     clearSelectedFile();
     els.resultSection.classList.add("hidden");
     els.uploadSection.classList.remove("hidden");
-  });
-
-  // 24시간 결과 보관 업로드 (#53: 기본 보관 안 함, 버튼 클릭 시에만 Presigned POST 업로드)
-  els.btnSaveResult?.addEventListener("click", () => {
-    saveMaskedResultFor24Hours(appState, els, showError);
   });
 
   // 작업 이력 화면 열기 / 새로고침 / 닫기 (#48)

@@ -1,18 +1,14 @@
 /**
  * mask-controller.js
- * - #43 유형·개별 토글 + #44 마스킹 미리보기(이미지/PDF.js 렌더링, 좌표 변환, 상태별 시각 구분)
+ * - #43 유형·개별 토글 + #44 마스킹 미리보기 + #45 반자동 보정(text_boxes 표시)
  * - 08. 프론트엔드 UX 4장(미리보기·좌표 변환) & 05. REST API 1.3장(좌표계) 기준
  */
 
-// PDF.js 워커 경로 설정
 if (typeof window !== "undefined" && window.pdfjsLib) {
   window.pdfjsLib.GlobalWorkerOptions.workerSrc =
     "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 }
 
-/**
- * 로컬 File(PDF)을 PDF.js 문서 객체로 메모리에 로드합니다.
- */
 export async function loadPdfDocument(file) {
   if (!window.pdfjsLib) {
     throw new Error("PDF.js 라이브러리가 로드되지 않았습니다.");
@@ -22,10 +18,6 @@ export async function loadPdfDocument(file) {
   return loadingTask.promise;
 }
 
-/**
- * 개별 탐지 항목(detection)이 현재 활성화(마스킹 대상) 상태인지 판별합니다.
- * 우선순위: 개별 토글(toggles) > 유형별 켜기/끄기(enabledTypes)
- */
 export function isDetectionActive(detection, state) {
   if (state.toggles.has(detection.id)) {
     return state.toggles.get(detection.id);
@@ -33,9 +25,6 @@ export function isDetectionActive(detection, state) {
   return state.enabledTypes.has(detection.type);
 }
 
-/**
- * 탐지 항목에서 실제로 칠할 다각형(polygon) 좌표를 반환합니다.
- */
 export function getEffectivePolygon(detection, rrnMode) {
   if (detection.type === "RRN" && rrnMode === "BACK_ONLY" && detection.parts?.back) {
     return detection.parts.back;
@@ -43,26 +32,23 @@ export function getEffectivePolygon(detection, rrnMode) {
   return detection.polygon;
 }
 
-/**
- * 특정 페이지(1-based)에 속한 탐지 결과만 필터링하여 반환합니다.
- */
 export function getPageDetections(job, pageNumber = 1) {
   if (!job || !Array.isArray(job.detections)) return [];
   return job.detections.filter((det) => (det.page ?? 1) === pageNumber);
 }
 
-/**
- * 특정 페이지(1-based)에 속한 사용자 보정 영역(edits)만 필터링하여 반환합니다.
- */
+export function getPageTextBoxes(job, pageNumber = 1) {
+  if (!job || !Array.isArray(job.text_boxes)) return [];
+  return job.text_boxes.filter((tb) => (tb.page ?? 1) === pageNumber);
+}
+
 export function getPageEdits(edits, pageNumber = 1) {
   if (!Array.isArray(edits)) return [];
   return edits.filter((edit) => (edit.page ?? 1) === pageNumber);
 }
 
 /**
- * 서버 응답 좌표 -> 원본 기준 좌표 -> 미리보기 화면 Canvas 좌표로 바꾸는 배율을 계산합니다.
- * - 이미지: 서버 좌표(사본 픽셀) × (원본 너비 / 사본 너비) = 원본 픽셀 -> × (화면 표시 너비 / 원본 너비)
- * - PDF: 서버 좌표(pt) × viewport scale (= 화면 표시 너비 / 페이지 pt 너비)
+ * 서버 응답 좌표 -> 원본 기준 좌표 -> 미리보기 화면 Canvas 좌표 배율 계산
  */
 export function getCoordScale(state, pageNumber, canvasWidth, canvasHeight) {
   const job = state.job;
@@ -71,15 +57,11 @@ export function getCoordScale(state, pageNumber, canvasWidth, canvasHeight) {
   if (job?.file_type === "IMAGE" && state.originalBitmap) {
     const origW = state.originalBitmap.width;
     const origH = state.originalBitmap.height;
-    // 서버가 알려준 사본 크기(pages[0].width) 또는 프론트엔드가 기록한 사본 크기 사용
     const copyW = pageInfo?.width || state.analysis?.analysisWidth || origW;
     const copyH = pageInfo?.height || state.analysis?.analysisHeight || origH;
 
-    // 1단계: 사본 픽셀 -> 원본 픽셀 배율
     const copyToOrigX = origW / copyW;
     const copyToOrigY = origH / copyH;
-
-    // 2단계: 원본 픽셀 -> 화면 Canvas 픽셀 배율
     const origToScreenX = canvasWidth / origW;
     const origToScreenY = canvasHeight / origH;
 
@@ -91,7 +73,6 @@ export function getCoordScale(state, pageNumber, canvasWidth, canvasHeight) {
     };
   }
 
-  // PDF: pt 좌표 -> viewport 픽셀 배율
   const refWidth = pageInfo?.width || canvasWidth;
   const refHeight = pageInfo?.height || canvasHeight;
   const scaleX = canvasWidth / refWidth;
@@ -116,6 +97,7 @@ function tracePolygon(ctx, polygon, scaleX, scaleY) {
 }
 
 function isPointInPolygon(px, py, polygon) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return false;
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const xi = polygon[i][0];
@@ -130,9 +112,6 @@ function isPointInPolygon(px, py, polygon) {
   return inside;
 }
 
-/**
- * Canvas 위를 클릭했을 때 해당 위치에 겹치는 탐지 항목을 찾습니다.
- */
 export function hitTestDetection(canvasX, canvasY, canvas, state, pageNumber = 1) {
   const detections = getPageDetections(state.job, pageNumber);
   if (detections.length === 0) return null;
@@ -150,9 +129,21 @@ export function hitTestDetection(canvasX, canvasY, canvas, state, pageNumber = 1
   return null;
 }
 
-/**
- * 사용자 보정 영역(edits: POLYGON, RECT, STROKE)을 파란 테두리(#3b82f6) + 검은 채우기로 그립니다.
- */
+function renderTextBoxHints(ctx, job, pageNumber, scaleX, scaleY) {
+  const textBoxes = getPageTextBoxes(job, pageNumber);
+  if (textBoxes.length === 0) return;
+
+  ctx.save();
+  ctx.setLineDash([3, 3]);
+  ctx.strokeStyle = "rgba(100, 116, 139, 0.45)";
+  ctx.lineWidth = 1;
+  textBoxes.forEach((tb) => {
+    tracePolygon(ctx, tb.polygon, scaleX, scaleY);
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
 function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, showOriginal) {
   const pageEdits = getPageEdits(edits, pageNumber);
   pageEdits.forEach((edit) => {
@@ -181,6 +172,9 @@ function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, s
       for (let i = 1; i < edit.points.length; i++) {
         ctx.lineTo(edit.points[i][0] * origToScreenX, edit.points[i][1] * origToScreenY);
       }
+      if (edit.points.length === 1) {
+        ctx.lineTo(edit.points[0][0] * origToScreenX + 0.1, edit.points[0][1] * origToScreenY);
+      }
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.lineWidth = (edit.radius || 8) * 2 * origToScreenX;
@@ -191,19 +185,11 @@ function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, s
   });
 }
 
-/**
- * 미리보기 Canvas에 원본(ImageBitmap 또는 PDF.js 페이지)과 최종 마스킹 영역을 그립니다.
- * - 켜진 탐지 결과: 검은색 채우기(#000) + 초록 테두리(#22c55e)
- * - 꺼진 탐지 결과: 주황 점선 테두리(#f97316) + 유형 라벨 (채우지 않음)
- * - 사용자 보정 영역: 검은색 채우기(#000) + 파란 테두리(#3b82f6)
- * - showOriginal이 true면("원본 보기" 누르는 동안) 채우기를 임시로 끕니다.
- */
 export async function renderPreviewCanvas(canvas, state, options = {}) {
-  const { pageNumber = 1, showOriginal = false, typeLabels = {} } = options;
+  const { pageNumber = 1, showOriginal = false, typeLabels = {}, showTextBoxes = true } = options;
   const ctx = canvas.getContext("2d");
   const maxDisplayWidth = 760;
 
-  // 1. 배경 원본 렌더링 (이미지 vs PDF.js)
   if (state.originalBitmap) {
     const bitmap = state.originalBitmap;
     const ratio = bitmap.width > maxDisplayWidth ? maxDisplayWidth / bitmap.width : 1;
@@ -230,7 +216,6 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
-  // 2. 좌표 변환 배율 계산
   const { scaleX, scaleY, origToScreenX, origToScreenY } = getCoordScale(
     state,
     pageNumber,
@@ -238,7 +223,12 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
     canvas.height
   );
 
-  // 3. 자동 탐지 영역 렌더링
+  // 반자동 보정용 클릭·스냅 대상 text_boxes 가이드 표시 (#45)
+  if (!showOriginal && showTextBoxes) {
+    renderTextBoxHints(ctx, state.job, pageNumber, scaleX, scaleY);
+  }
+
+  // 자동 탐지 영역 렌더링
   const detections = getPageDetections(state.job, pageNumber);
   detections.forEach((det) => {
     const active = isDetectionActive(det, state);
@@ -283,20 +273,17 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
     ctx.restore();
   });
 
-  // 4. 사용자 보정 영역(edits) 렌더링 (파란 테두리)
+  // 사용자 보정 영역(POLYGON, RECT, STROKE) 렌더링
   renderUserEdits(ctx, state.edits, pageNumber, origToScreenX, origToScreenY, showOriginal);
 }
 
 /**
- * 로컬 Mock 테스트 세션 생성기 (#43/#44 완료 조건 검증용)
- * - 원본(1640×1000)이 0.5배 축소된 사본(820×500)으로 서버에 전송된 상황을 시뮬레이션하여
- *   "축소 사본으로 탐지한 좌표가 원본 표시에서도 정확히 일치하는지"와
- *   "보정 영역(파란 테두리) 구분 표시"까지 한 번에 검증합니다.
+ * 로컬 Mock 테스트 세션 생성기 (#43~#47 검증용, text_boxes 포함)
  */
 export async function createMockTestSession() {
   const origWidth = 1640;
   const origHeight = 1000;
-  const copyRatio = 0.5; // 50% 축소 사본으로 분석되었다고 가정
+  const copyRatio = 0.5;
   const copyWidth = Math.round(origWidth * copyRatio);
   const copyHeight = Math.round(origHeight * copyRatio);
 
@@ -305,7 +292,6 @@ export async function createMockTestSession() {
   offCanvas.height = origHeight;
   const ctx = offCanvas.getContext("2d");
 
-  // 원본 해상도(1640×1000) 기준 고해상도 문서 그리기
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, origWidth, origHeight);
   ctx.strokeStyle = "#cbd5e1";
@@ -318,7 +304,6 @@ export async function createMockTestSession() {
 
   ctx.font = "38px Malgun Gothic, sans-serif";
 
-  // 원본 좌표로 그린 뒤, 서버 응답용으로는 copyRatio(0.5배) 축소 사본 좌표를 반환
   const drawField = (label, value, x, y) => {
     ctx.fillStyle = "#334155";
     ctx.fillText(label, x, y);
@@ -334,7 +319,6 @@ export async function createMockTestSession() {
     ];
   };
 
-  // 1. 주민등록번호 (실제 번호 대신 플레이스홀더 사용)
   ctx.fillStyle = "#334155";
   ctx.fillText("주민등록번호:", 96, 265);
   const rrnFrontText = "[앞자리 6자리]-";
@@ -360,14 +344,12 @@ export async function createMockTestSession() {
     [(backStartX - 4) * copyRatio, (265 + 12) * copyRatio],
   ];
 
-  // 2. 나머지 개인정보 필드
   const namePoly = drawField("성명:", "홍테스트", 96, 385);
   const phonePoly1 = drawField("휴대전화:", "010-0000-1234", 96, 505);
   const phonePoly2 = drawField("비상연락처:", "02-0000-5678", 96, 625);
   const emailPoly = drawField("이메일:", "sample.user@example.com", 96, 745);
   const birthPoly = drawField("생년월일:", "1999-05-15", 96, 865);
 
-  // 3. 우측 가짜 얼굴 영역
   const faceX = 1180;
   const faceY = 230;
   const faceW = 320;
@@ -391,9 +373,31 @@ export async function createMockTestSession() {
     [faceX * copyRatio, (faceY + faceH) * copyRatio],
   ];
 
-  // 4. 사용자 수동 보정 영역(파란 테두리) 구분 표시 예시용 텍스트
-  ctx.fillStyle = "#475569";
+  // 반자동 보정(#45) 테스트용 추가 텍스트 박스 3건 (우측 하단)
   ctx.font = "28px Malgun Gothic, sans-serif";
+  const drawTextBox = (id, text, x, y) => {
+    ctx.fillStyle = "#334155";
+    ctx.fillText(text, x, y);
+    const w = ctx.measureText(text).width;
+    return {
+      id,
+      page: 1,
+      polygon: [
+        [(x - 6) * copyRatio, (y - 30) * copyRatio],
+        [(x + w + 6) * copyRatio, (y - 30) * copyRatio],
+        [(x + w + 6) * copyRatio, (y + 10) * copyRatio],
+        [(x - 6) * copyRatio, (y + 10) * copyRatio],
+      ],
+    };
+  };
+
+  const mockTextBoxes = [
+    drawTextBox("tb1", "부서코드: SEC-2026", 1120, 710),
+    drawTextBox("tb2", "문서번호: DOC-0091", 1120, 775),
+    drawTextBox("tb3", "검토부서: 보안검증팀", 1120, 840),
+  ];
+
+  ctx.fillStyle = "#475569";
   const editPrefix = "추가 비고(수동 보정 영역 예시): ";
   const editSecret = "사내 보안 등급 1급";
   ctx.fillText(editPrefix + editSecret, 96, 935);
@@ -404,7 +408,6 @@ export async function createMockTestSession() {
   offCanvas.width = 0;
   offCanvas.height = 0;
 
-  // 서버는 축소 사본(820×500) 기준 좌표를 반환
   const mockJob = {
     job_id: "mock-0000-4400-0000-000000000044",
     status: "COMPLETED",
@@ -425,12 +428,10 @@ export async function createMockTestSession() {
       { id: "d6", page: 1, type: "BIRTH_DATE", source: "ANCHOR", score: 0.92, polygon: birthPoly },
       { id: "d7", page: 1, type: "FACE", source: "FACE", score: 0.98, polygon: facePoly },
     ],
-    text_boxes: [],
+    text_boxes: mockTextBoxes,
     expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
   };
 
-  // 원본 픽셀 기준 사용자 보정 영역(파란 테두리) 1건 포함
-  // 원본 픽셀 기준 사용자 보정 영역(파란 테두리) 1건 포함
   const sampleEdits = [
     {
       id: "e1",
