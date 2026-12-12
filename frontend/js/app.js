@@ -137,6 +137,7 @@ function clearError() {
 }
 
 function unlockUploadSection() {
+  els.uploadSection.inert = false;
   els.uploadSection.classList.remove("is-locked");
   els.uploadSection.setAttribute("aria-disabled", "false");
   els.btnSelectFile.disabled = false;
@@ -504,20 +505,28 @@ async function handleMockPreview() {
 
 async function init() {
   getOrCreateClientId();
+  els.uploadSection.inert = true;
+  let uploadReady = false;
+  const onConsentAccepted = () => {
+    if (uploadReady) {
+      unlockUploadSection();
+    } else {
+      els.disclaimerSection.classList.add("hidden");
+      els.lockBadge.textContent = "마스킹 유형 준비 중…";
+    }
+  };
 
   if (isDisclaimerAccepted()) {
-    unlockUploadSection();
+    onConsentAccepted();
   } else {
     els.chkDisclaimer.addEventListener("change", () => {
       els.btnAcceptDisclaimer.disabled = !els.chkDisclaimer.checked;
     });
     els.btnAcceptDisclaimer.addEventListener("click", () => {
       saveDisclaimerAccepted();
-      unlockUploadSection();
+      onConsentAccepted();
     });
   }
-
-  await renderUploadMaskTypes();
 
   const sidebar = document.querySelector(".editor-sidebar");
   const switches = sidebar.querySelectorAll(".panel-switch button");
@@ -730,6 +739,10 @@ async function init() {
       e.preventDefault();
     }
   });
+
+  await renderUploadMaskTypes();
+  uploadReady = true;
+  if (isDisclaimerAccepted()) unlockUploadSection();
 }
 
 init();

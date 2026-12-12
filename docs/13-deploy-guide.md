@@ -4,6 +4,10 @@
 
 ## 코드 수정 후 재배포
 
+[팀 배포 검증 결과](qa/deployed.md) · [브라우저 테스트](qa/README.md) · [발표 자료](qa/presentation.html)
+
+배포 대상은 현재 작업 폴더의 파일입니다. 먼저 `git status -sb`로 브랜치와 변경 파일을 확인하세요. 프론트에 새 파일을 추가했다면 `infra/scripts/deploy-frontend.ps1`의 `$assets` 목록도 확인하세요. `.\infra\scripts\deploy-frontend.ps1 -WhatIf`는 AWS 호출 없이 ZIP을 검사합니다. 통합 스크립트의 `-WhatIf`는 실행 계획을 보여 줍니다.
+
 아래에서 수정한 대상의 **한 줄만** 실행합니다. 각 명령 끝에 `-WhatIf`를 붙이면 빌드·업로드·재시작 전에 실행 계획을 볼 수 있습니다.
 
 ```powershell

@@ -75,6 +75,7 @@ async function scenario(browser, viewport) {
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const faults = [];
+  let maskTypesRequest;
   page.on("pageerror", () => faults.push("pageerror"));
   let pdf = false, large = false, posts = 0, saved = false, deleted = false, savedBytes;
   const history = () => ({job_id:id,status:"COMPLETED",result_saved:saved,expires_at:expiry,page_count:1});
@@ -86,7 +87,10 @@ async function scenario(browser, viewport) {
     if (!path.startsWith("/api/") && path !== "/object") return route.continue();
     if (path !== "/object") assert.ok(req.headers()["x-client-id"]);
     const json = data => route.fulfill({json:data});
-    if (path.endsWith("/mask-types")) return json({mask_types:types});
+    if (path.endsWith("/mask-types")) {
+      maskTypesRequest = route;
+      return;
+    }
     if (path.endsWith("/jobs") && req.method() === "POST") {
       posts++;
       const form = await new Response(req.postDataBuffer(), {headers:{"content-type":req.headers()["content-type"]}}).formData();
@@ -120,6 +124,28 @@ async function scenario(browser, viewport) {
     assert.ok(await page.locator("#btn-select-file").isDisabled());
     await page.check("#chk-disclaimer");
     await page.click("#btn-accept-disclaimer");
+    const picker = page.locator("#btn-select-file");
+    assert.ok(await picker.isDisabled(), "consent alone must not enable upload");
+    await maskTypesRequest.fulfill({json:{mask_types:types}});
+    const firstFile = resolve(dataset,"10_exif_rotated.jpg");
+    const chooseFirstFile = async () => {
+      const chosen = page.waitForEvent("filechooser");
+      await picker.click();
+      await (await chosen).setFiles(firstFile);
+      await page.waitForSelector("#file-summary:not(.hidden)");
+      assert.ok(await page.locator("#btn-start-detect").isEnabled());
+    };
+    await chooseFirstFile();
+    assert.equal(await page.locator("#mask-type-grid input").count(),1);
+    await page.click("#btn-clear-file");
+    const pending = page.waitForRequest(request=>request.url().endsWith("/mask-types"));
+    await page.reload();
+    await pending;
+    assert.ok(await picker.isDisabled(), "returning visitors must also wait for defaults");
+    // Leave the second request unanswered. Local defaults must unlock the first file.
+    await chooseFirstFile();
+    assert.ok(await page.locator('#mask-type-grid input[value="PHONE"]').isChecked());
+    assert.equal(await page.locator('#mask-type-grid input[value="BIRTH_DATE"]').isChecked(),false);
     await page.setInputFiles("#file-input",resolve(dataset,"12_fake_extension.jpg"));
     await page.waitForSelector("#error-banner:not(.hidden)");
     for (const [name,code] of [["12_encrypted.pdf","ENCRYPTED_PDF"],["12_over_11pages.pdf","TOO_MANY_PAGES"],["12_corrupted.png","CORRUPTED_FILE"]]) {
