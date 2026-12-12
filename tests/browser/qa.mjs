@@ -88,7 +88,7 @@ async function waybillScenario(browser, viewport) {
     if (!url.pathname.startsWith("/api/")) return route.continue();
     if (url.pathname.endsWith("/mask-types")) {
       await gate;
-      return route.fulfill({json:{mask_types:types}});
+      return route.fulfill({json:{mask_types:[...types, {code:"CODE",label:"QR / 바코드",default_selected:true}]}});
     }
     if (!url.pathname.endsWith("/jobs") || req.method() !== "POST") {
       faults.push("unexpected request: " + url.pathname);
@@ -101,8 +101,11 @@ async function waybillScenario(browser, viewport) {
     assert.equal(file.type, "image/png");
     if (failJob) return route.fulfill({status:503,json:{error:{code:"WORKER_ERROR"}}});
     return route.fulfill({json:{job_id:id,file_type:"IMAGE",page_count:1,
-      pages:[{page:1,width:900,height:600}],detections:[{id:"d",type:"PHONE",page:1,polygon:box(139,160,160,30)}],
-      text_boxes:[],summary:{detected_count:1}}});
+      pages:[{page:1,width:900,height:600}],detections:[
+        {id:"d",type:"PHONE",page:1,polygon:box(139,160,160,30)},
+        {id:"qr",type:"CODE",kind:"QR",page:1,polygon:box(20,20,500,450)},
+        {id:"bar",type:"CODE",kind:"BARCODE",page:1,polygon:box(530,350,300,60)}
+      ],text_boxes:[],summary:{detected_count:3}}});
   });
   try {
     await page.goto(origin+"/about.html");
@@ -116,6 +119,22 @@ async function waybillScenario(browser, viewport) {
     await page.waitForSelector("#result-type-list input");
     assert.equal(posts,1);
     assert.equal(await page.evaluate(()=>sessionStorage.length),0);
+    const qr = page.locator('[data-focus-key="type-QR"]');
+    const bar = page.locator('[data-focus-key="type-BARCODE"]');
+    const phone = page.locator('[data-focus-key="type-PHONE"]');
+    await qr.uncheck();
+    assert.ok(await bar.isChecked());
+    const canvas = page.locator("#preview-canvas");
+    await canvas.scrollIntoViewIfNeeded();
+    const bounds = await canvas.boundingBox();
+    const point = {x:bounds.width*210/900,y:bounds.height*175/600};
+    await canvas.click({position:point});
+    assert.ok(!(await phone.isChecked()));
+    assert.ok(!(await qr.isChecked()));
+    await canvas.click({position:point});
+    assert.ok(await qr.isChecked());
+    assert.ok(!(await phone.isChecked()));
+    await phone.check();
     assert.deepEqual((await imagePixels(page,(await download(page)).data)).slice(0,2),[900,600]);
     await page.click("#btn-new-file");
     await page.reload();

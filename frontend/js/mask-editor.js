@@ -7,7 +7,8 @@
 import {
   getCoordScale,
   getPageTextBoxes,
-  hitTestDetection,
+  hitTestDetections,
+  polygonArea,
   isDetectionActive,
 } from "./mask-controller.js";
 
@@ -98,18 +99,6 @@ function isPointInPolygon(px, py, polygon) {
     if (intersect) inside = !inside;
   }
   return inside;
-}
-
-/**
- * 다각형 면적 계산 (신발끈 공식)
- */
-function polygonArea(poly) {
-  if (!Array.isArray(poly) || poly.length < 3) return 0;
-  let sum = 0;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    sum += poly[j][0] * poly[i][1] - poly[i][0] * poly[j][1];
-  }
-  return Math.abs(sum) / 2;
 }
 
 /**
@@ -307,6 +296,7 @@ export function attachCanvasEditor({
   let currentPt = null;
   let brushPointsCanvas = [];
   let isDragging = false;
+  let lastSelection = null;
 
   const captureBaseCanvas = () => {
     snapshotCanvas.width = canvas.width;
@@ -445,7 +435,22 @@ export function attachCanvasEditor({
         mutated = true;
       } else if (!isDragging) {
         // 1) 탐지 후보(꺼진 항목 포함) 클릭 -> 켜기/끄기 토글 (#45)
-        const hitDet = hitTestDetection(startPt.x, startPt.y, canvas, state, pageNumber);
+        const hits = hitTestDetections(startPt.x, startPt.y, canvas, state, pageNumber);
+        const hitTb = findHitTextBox(startPt.x, startPt.y, canvas, state, pageNumber);
+        // 큰 코드 아래의 OCR 보정 영역도 클릭할 수 있게 한다.
+        if (hitTb && hits[0]?.type === "CODE" &&
+            polygonArea(hitTb.tb.polygon) < polygonArea(hits[0].polygon) / 2) {
+          hits.unshift(null);
+        }
+        const now = performance.now();
+        const repeat = lastSelection && now - lastSelection.time < 900 &&
+          lastSelection.page === pageNumber &&
+          Math.hypot(startClientX - lastSelection.x, startClientY - lastSelection.y) < DRAG_THRESHOLD_PX &&
+          hits.length > 1 && hits.length === lastSelection.hits.length &&
+          hits.every((det, index) => det === lastSelection.hits[index]);
+        const index = repeat ? (lastSelection.index + 1) % hits.length : 0;
+        lastSelection = { time: now, page: pageNumber, x: startClientX, y: startClientY, hits, index };
+        const hitDet = hits[index];
         if (hitDet) {
           pushUndoSnapshot(state);
           const currentActive = isDetectionActive(hitDet, state);
@@ -453,7 +458,6 @@ export function attachCanvasEditor({
           mutated = true;
         } else {
           // 2) 텍스트 박스 클릭 -> POLYGON 보정 영역 추가 (#45)
-          const hitTb = findHitTextBox(startPt.x, startPt.y, canvas, state, pageNumber);
           if (hitTb && !isTextBoxAlreadyEdited(state, pageNumber, hitTb.key)) {
             pushUndoSnapshot(state);
             state.edits.push({

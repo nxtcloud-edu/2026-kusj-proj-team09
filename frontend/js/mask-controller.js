@@ -126,21 +126,39 @@ function isPointInPolygon(px, py, polygon) {
   return inside;
 }
 
-export function hitTestDetection(canvasX, canvasY, canvas, state, pageNumber = 1) {
+export function polygonArea(poly) {
+  if (!Array.isArray(poly) || poly.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    sum += poly[j][0] * poly[i][1] - poly[i][0] * poly[j][1];
+  }
+  return Math.abs(sum) / 2;
+}
+
+export function detectionGroup(det) {
+  if (det.type === "CODE" && (det.kind === "QR" || det.kind === "BARCODE")) {
+    return det.kind;
+  }
+  return det.type;
+}
+
+export function hitTestDetections(canvasX, canvasY, canvas, state, pageNumber = 1) {
   const detections = getPageDetections(state.job, pageNumber);
-  if (detections.length === 0) return null;
+  if (detections.length === 0) return [];
 
   const { scaleX, scaleY } = getCoordScale(state, pageNumber, canvas.width, canvas.height);
   const pageX = canvasX / scaleX;
   const pageY = canvasY / scaleY;
 
+  const hits = [];
   for (let i = detections.length - 1; i >= 0; i--) {
     const det = detections[i];
-    if (isPointInPolygon(pageX, pageY, det.polygon)) {
-      return det;
+    const polygon = getEffectivePolygon(det, state.rrnMode);
+    if (isPointInPolygon(pageX, pageY, polygon)) {
+      hits.push({ det, area: polygonArea(polygon) });
     }
   }
-  return null;
+  return hits.sort((a, b) => a.area - b.area).map(hit => hit.det);
 }
 
 function renderTextBoxHints(ctx, job, pageNumber, scaleX, scaleY) {
@@ -284,7 +302,7 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      const labelText = typeLabels[det.type] || det.type;
+      const labelText = typeLabels[detectionGroup(det)] || det.type;
       const lx = det.polygon[0][0] * scaleX;
       const ly = Math.max(16, det.polygon[0][1] * scaleY - 4);
       ctx.setLineDash([]);

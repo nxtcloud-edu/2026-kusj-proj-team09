@@ -106,7 +106,7 @@ def _electronic_page(page: pdfium.PdfPage, width: float, height: float) -> tuple
         try:
             sx, sy = width / raster.shape[1], height / raster.shape[0]
             extra = detect_faces(raster) + [
-                {"type": c.type, "source": "CODE", "score": c.confidence, "polygon": c.polygon}
+                {"type": c.type, "kind": c.kind, "source": "CODE", "score": c.confidence, "polygon": c.polygon}
                 for c in detect_codes(raster)
             ]
             detections += _to_pt(extra, sx, sy)

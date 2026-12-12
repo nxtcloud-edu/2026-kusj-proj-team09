@@ -4,12 +4,16 @@ QR/바코드 안의 값은 가상 문자열이며, 값이 반환·로그·출력
 """
 
 import logging
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 from code_detector import (
     CodeDetection,
+    _extend_bars,
+    _small_qr_boxes,
+    _valid_qr,
     barcode_detector_available,
     detect_codes,
     expand_polygon,
@@ -112,6 +116,57 @@ def test_10퍼센트_확장과_경계_자르기():
 
 
 # --- 탐지 ---------------------------------------------------------------------------
+@pytest.mark.parametrize("quality", [None, 92, 85])
+def test_waybill_jpeg_bounds(quality):
+    path = Path(__file__).resolve().parents[2] / "samples" / "일반 a4.jpg"
+    if not path.exists():
+        pytest.skip("로컬 송장 샘플 미설치")
+    image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    if quality:
+        ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        assert ok
+        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    detections = detect_codes(image)
+    (qr,) = [np.float32(d.polygon) for d in detections if d.kind == "QR"]
+    assert cv2.contourArea(qr) < 50 * 50
+    assert cv2.pointPolygonTest(qr, (404, 44), False) >= 0
+    bars = [np.float32(d.polygon) for d in detections if d.kind == "BARCODE"]
+    assert len(bars) == 3
+    for x, y, right, bottom in [(17, 58, 163, 118), (20, 344, 160, 389), (557, 268, 745, 322)]:
+        points = [(x, y), (right, y), (right, bottom), (x, bottom)]
+        assert any(all(cv2.pointPolygonTest(bar, p, False) >= 0 for p in points) for bar in bars)
+
+
+def test_small_low_contrast_qr_across_tile_boundary():
+    qr = qrcode.QRCode(version=2, box_size=8, border=0)
+    qr.add_data("test")
+    qr.make()
+    image = np.array(qr.make_image().convert("L"))
+    tiny = cv2.resize(image, (39, 39), interpolation=cv2.INTER_AREA)
+    canvas = np.full((120, 1140), 255, np.uint8)
+    canvas[20:59, 1000:1039] = 160 + tiny // 3
+    ok, data = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    assert ok
+    (box,) = _small_qr_boxes(cv2.imdecode(data, cv2.IMREAD_GRAYSCALE))
+    assert box.mean(axis=0) == pytest.approx([1019.5, 39.5], abs=2)
+
+
+def test_code_boundary_validation():
+    gray = np.full((200, 300), 255, np.uint8)
+    gray[45:145, 40:250:4] = 0
+    false_qr = np.float32([[0, 0], [195, 2], [199, 170], [45, 195]])
+    assert not _valid_qr(gray, false_qr)
+    center = np.float32([[40, 80], [250, 80], [250, 110], [40, 110]])
+    extended = _extend_bars(gray, center)
+    assert extended[:, 1].min() == pytest.approx(45)
+    assert extended[:, 1].max() == pytest.approx(145)
+
+
+def test_large_real_qr_is_kept():
+    (qr,) = [d for d in detect_codes(make_qr()) if d.kind == "QR"]
+    assert cv2.contourArea(np.float32(qr.polygon)) > 10000
+
+
 def test_송장_형태_이미지에서_QR과_바코드_모두_탐지():
     canvas = blank()
     qr_region = place(canvas, make_qr(), 60, 60)

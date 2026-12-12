@@ -52,7 +52,7 @@ def detect_image(image_bgr: np.ndarray, engine=None, face_detector=None) -> dict
         del words, lines
     detections += detect_faces(image_bgr, face_detector)
     detections += [
-        {"type": c.type, "source": "CODE", "score": c.confidence, "polygon": c.polygon}
+        {"type": c.type, "kind": c.kind, "source": "CODE", "score": c.confidence, "polygon": c.polygon}
         for c in detect_codes(image_bgr)
     ]
     return {"width": width, "height": height, "detections": detections, "text_boxes": text_boxes}
