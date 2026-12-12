@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 import db
 from db import check_db_connection, close_pool, init_pool
 from file_validator import FileValidationError, read_and_validate_upload
+from job_history import HistoryApiError, router as history_router
 from lambda_client import invoke_detect_worker
 from logging_config import (
     log_audit_event,
@@ -23,7 +24,7 @@ load_dotenv()
 setup_sanitized_logging()
 
 # 환경 변수 기반 설정 (W2~W3 연동용)
-AWS_REGION = os.getenv("AWS_REGION", "ap-northeast-2")
+AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 S3_BUCKET = os.getenv("S3_BUCKET", "")
 LAMBDA_FUNCTION_NAME = os.getenv("LAMBDA_FUNCTION_NAME", "")
 
@@ -66,6 +67,15 @@ async def sanitized_audit_middleware(request: Request, call_next):
 # 오류 응답 공통 형식: {"error": {"code": ..., "message": ...}}
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
+    set_audit_error_code(exc.code)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.code, "message": exc.message}},
+    )
+
+
+@app.exception_handler(HistoryApiError)
+async def history_error_handler(request: Request, exc: HistoryApiError):
     set_audit_error_code(exc.code)
     return JSONResponse(
         status_code=exc.status_code,
@@ -181,6 +191,9 @@ def _try_db_fail_job(job_id: str, client_id: str, error_code: str) -> None:
             next(gen)
         except StopIteration:
             pass
+
+
+app.include_router(history_router)
 
 
 @app.get("/health")
