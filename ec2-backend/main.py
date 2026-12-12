@@ -2,7 +2,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import os
 import uuid
-from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -20,7 +19,6 @@ from logging_config import (
     setup_sanitized_logging,
 )
 
-load_dotenv()
 setup_sanitized_logging()
 
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")

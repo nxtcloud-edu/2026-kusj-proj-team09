@@ -11,6 +11,7 @@ import os
 import pathlib
 import re
 import ssl
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -126,6 +127,60 @@ class TestMySQLSchemaAndConfig(unittest.TestCase):
         ctx = db.build_ssl_context("")
         self.assertIsInstance(ctx, ssl.SSLContext)
         self.assertGreaterEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_2)
+
+    def test_root_env_fields_pass_literal_password_and_verify_ca(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"DB_USER": "process-user"}, clear=True),
+            patch.object(db, "pool", None),
+            patch.object(db, "PooledDB") as pool_factory,
+            patch.object(ssl, "create_default_context") as tls,
+        ):
+            root = pathlib.Path(tmp)
+            backend = root / "ec2-backend"
+            backend.mkdir()
+            (root / ".env").write_text(
+                "DB_HOST=db.invalid\nDB_USER=file-user\nDB_PASSWORD='p@/${DB_USER}'\n"
+                "DB_NAME=demo\nDB_SSL_CA=/example/ca.pem\n",
+                encoding="utf-8",
+            )
+            (backend / ".env").write_text("DB_HOST=other.invalid\n", encoding="utf-8")
+            db.load_backend_environment(backend)
+            db.init_pool()
+            cfg = pool_factory.call_args.kwargs
+            self.assertEqual(cfg["host"], "db.invalid")
+            self.assertEqual(cfg["port"], 3306)
+            self.assertEqual(cfg["database"], "demo")
+            self.assertEqual(cfg["user"], "process-user")
+            self.assertEqual(cfg["password"], "p@/${DB_USER}")
+            tls.assert_called_once_with(cafile="/example/ca.pem")
+            self.assertTrue(cfg["ssl"].check_hostname)
+            self.assertEqual(cfg["ssl"].verify_mode, ssl.CERT_REQUIRED)
+
+    def test_url_precedence_and_custom_field_port(self):
+        fields = {"DB_HOST": "fields.invalid", "DB_PORT": "3307", "DB_USER": "user",
+                  "DB_PASSWORD": "sample", "DB_NAME": "demo"}
+        with patch.dict(os.environ, fields, clear=True), patch.object(db, "PooledDB") as factory:
+            db.create_mysql_pool()
+            self.assertEqual(factory.call_args.kwargs["port"], 3307)
+            os.environ["DATABASE_URL"] = "mysql://user:sample@url.invalid/demo"
+            with patch.object(db, "pool", None):
+                db.init_pool()
+            self.assertEqual(factory.call_args.kwargs["host"], "url.invalid")
+            self.assertEqual(factory.call_args.kwargs["port"], 3306)
+
+    def test_partial_config_and_invalid_port_do_not_expose_values(self):
+        with patch.dict(os.environ, {"DB_PASSWORD": "private-test-value"}, clear=True):
+            with self.assertRaises(ValueError) as error:
+                db.init_pool()
+            self.assertIn("DB_HOST", str(error.exception))
+            self.assertNotIn("private-test-value", str(error.exception))
+            os.environ.update(DB_HOST="db.invalid", DB_USER="user", DB_NAME="demo",
+                              DB_PORT="private-test-value")
+            with self.assertRaises(ValueError) as error:
+                db.init_pool()
+            self.assertIn("DB_PORT", str(error.exception))
+            self.assertNotIn("private-test-value", str(error.exception))
 
     def test_all_sql_constants_use_percent_s_and_only_masking_jobs(self):
         """모든 쿼리 상수가 %s 파라미터만 사용하고 전용 DB의 masking_jobs만 접근하는지 확인"""
