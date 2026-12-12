@@ -340,6 +340,14 @@ def detect_anchor(boxes: list[TextBox]) -> list[Span]:
             if target is not None:
                 found = _stripped_span(target.text, target.offset, 0, len(target.text))
                 value = target.text.strip()
+        if found and type_ == "ADDRESS":
+            from address_detector import address_value
+
+            value = address_value(value)
+            found = (found[0], found[0] + len(value))
+        if found and type_ == "NAME" and re.fullmatch(r"[가-힣]", value):
+            spans.append(Span(*found, type_, SOURCE_ANCHOR, _ANCHOR_CONF))
+            continue
         if found and _value_ok(type_, value) and (not tail or type_ != "NAME" or _HANGUL_NAME.match(value)):
             spans.append(Span(found[0], found[1], type_, SOURCE_ANCHOR, _ANCHOR_CONF))
     return sorted(spans, key=lambda s: (s.start, s.end, s.type))
@@ -420,12 +428,18 @@ def detect_text(text: str, boxes: list[TextBox] | None = None) -> list[Span]:
     `boxes`가 없으면 공간 정보가 필요한 2단계(앵커)는 건너뛴다. NER 모델 파일이 없으면
     `FileNotFoundError`가 그대로 올라간다(호출자가 오류 코드로 바꾼다).
     """
+    from address_detector import address_spans
+    from document_fields import extended_fields, recommend, shipping_spans
+    from ner_context import contextual_entities
     from ner_detector import detect_ner
 
-    ner = detect_ner(text)
-    groups = [detect_regex(text)]
+    candidates = detect_ner(text)
+    shipping = recommend(text) == "SHIPPING"
+    anchors = detect_anchor(boxes) if boxes else []
+    ner = list(contextual_entities(text, boxes or [], candidates, detect_ner, shipping, anchors))
+    groups = [detect_regex(text), address_spans(text, shipping)]
     if boxes:
-        groups.extend([detect_anchor(boxes), _address_lines(boxes)])
+        groups.extend([anchors, _address_lines(boxes)])
         if "운전면허증" in re.sub(r"\s+", "", text):
             # 면허증의 발급기관과 관인에 찍힌 지명은 소지자의 주소가 아니다.
             seals = set()
@@ -438,5 +452,10 @@ def detect_text(text: str, boxes: list[TextBox] | None = None) -> list[Span]:
                 if "경찰청장" in value or re.fullmatch(r"[가-힣]{2,4}(?:특별|광역)", value):
                     seals.update(range(b.offset, b.offset + len(b.text)))
             ner = [s for s in ner if s.type != "ADDRESS" or s.start not in seals]
+    if boxes and shipping:
+        groups.append(shipping_spans(boxes))
     groups.append(ner)
-    return merge_spans(*groups)
+    base = merge_spans(*groups)
+    # 선택형 유형이 기존 기본 마스킹(특히 주민번호, 생년월일)을 덮어쓰지 않게 한다.
+    extra = extended_fields(text, boxes or [], candidates)
+    return merge_spans(base, [s for s in extra if not any(_overlaps(s, b) for b in base)])

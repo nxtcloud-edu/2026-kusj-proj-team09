@@ -16,6 +16,7 @@ import numpy as np
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 from code_detector import detect_codes
+from document_fields import recommend
 from face_detector import detect_faces
 from image_detector import detect_image
 from masking import PDF_MARGIN, compute_regions, document_from_lines, word_boxes
@@ -94,9 +95,10 @@ def _to_pt(items: list[dict], sx: float, sy: float) -> list[dict]:
     return items
 
 
-def _electronic_page(page: pdfium.PdfPage, width: float, height: float) -> tuple[list[dict], list, object]:
+def _electronic_page(page: pdfium.PdfPage, width: float, height: float) -> tuple[list[dict], list, object, str | None]:
     lines, clamp = extract_page_lines(page)
     text, boxes = document_from_lines(lines)
+    preset = recommend(text)
     spans = detect_text(text, boxes)
     detections = compute_regions(lines, spans, PDF_MARGIN, (width, height))
     text_boxes = word_boxes(lines, (width, height))
@@ -112,16 +114,16 @@ def _electronic_page(page: pdfium.PdfPage, width: float, height: float) -> tuple
             detections += _to_pt(extra, sx, sy)
         finally:
             del raster
-    return detections, text_boxes, clamp
+    return detections, text_boxes, clamp, preset
 
 
-def _scanned_page(page: pdfium.PdfPage, width: float, height: float) -> tuple[list[dict], list]:
+def _scanned_page(page: pdfium.PdfPage, width: float, height: float) -> tuple[list[dict], list, str | None]:
     raster = render_page(page)
     try:
         # 래스터 크기 반올림 오차를 줄이려고 실제 비율을 쓴다. 200 DPI에서는 ≈ 72/200이다.
         sx, sy = width / raster.shape[1], height / raster.shape[0]
         result = detect_image(raster)
-        return _to_pt(result["detections"], sx, sy), [_scale_polygon(b, sx, sy) for b in result["text_boxes"]]
+        return _to_pt(result["detections"], sx, sy), [_scale_polygon(b, sx, sy) for b in result["text_boxes"]], result.get("preset")
     finally:
         del raster
 
@@ -142,13 +144,13 @@ def detect_pdf(data: bytes) -> dict:
                 width, height = page_size(page)
                 electronic = is_electronic_page(page)
                 if electronic:
-                    dets, boxes, clamp = _electronic_page(page, width, height)
+                    dets, boxes, clamp, preset = _electronic_page(page, width, height)
                     if clamp.chars:
                         clamped_chars += clamp.chars
                         max_overflow = max(max_overflow, clamp.max_overflow_pt)
                         clamped_pages.append(number)
                 else:
-                    dets, boxes = _scanned_page(page, width, height)
+                    dets, boxes, preset = _scanned_page(page, width, height)
             finally:
                 page.close()
             pages.append(
@@ -157,6 +159,7 @@ def detect_pdf(data: bytes) -> dict:
                     "mode": "ELECTRONIC" if electronic else "SCANNED",
                     "width": round(width, 2),
                     "height": round(height, 2),
+                    **({"preset": preset} if preset else {}),
                 }
             )
             detections += [{"page": number, **d} for d in dets]

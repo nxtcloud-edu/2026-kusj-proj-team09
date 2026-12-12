@@ -266,6 +266,63 @@ function updatePageControls() {
   }
 }
 
+// Presets add masks on the current page without resetting other pages or manual edits.
+const presets = {
+  ID: ["신분증", "NAME RRN LICENSE BIRTH_DATE ADDRESS FACE CODE"],
+  FAMILY: ["가족관계증명서", "NAME RRN BIRTH_DATE ADDRESS"],
+  SHIPPING: ["택배 송장", "NAME ADDRESS PHONE CODE TRACKING"],
+  FINANCE: ["금융·급여", "NAME RRN ACCOUNT CARD MEMBER_ID MONEY ORGANIZATION SCHEDULE"],
+  SCHOOL: ["학생·학교", "NAME FACE ORGANIZATION MEMBER_ID OCCUPATION AGE BIRTH_DATE CODE"],
+  RESUME: ["블라인드 채용", "NAME FACE ORGANIZATION OCCUPATION MEMBER_ID ADDRESS AGE BIRTH_DATE BODY_INFO MONEY SCHEDULE"],
+  MEDICAL: ["의료 문서", "NAME RRN BIRTH_DATE ORGANIZATION AGE BODY_INFO MEMBER_ID SCHEDULE CODE"],
+  TRAVEL: ["여행·예약", "NAME SCHEDULE CODE ADDRESS MEMBER_ID"],
+  LEASE: ["부동산 계약", "NAME PHONE RRN ACCOUNT ADDRESS ORGANIZATION MONEY SCHEDULE"],
+};
+const presetSelect = document.getElementById("document-preset");
+const presetButton = document.getElementById("apply-preset");
+const needsReview = det => det.score < 0.85;
+let selectedPage = null;
+
+function additionalMasks() {
+  const types = presets[presetSelect.value]?.[1].split(" ") || [];
+  return getPageDetections(appState.job, appState.currentPage)
+    .filter(det => types.includes(det.type) && !isDetectionActive(det, appState));
+}
+
+function updatePresetPanel(items) {
+  const page = appState.job.pages.find(p => p.page === appState.currentPage);
+  if (page !== selectedPage) {
+    selectedPage = page;
+    presetSelect.replaceChildren(new Option("문서 종류 선택", ""));
+    for (const [key, [label]] of Object.entries(presets)) {
+      presetSelect.add(new Option(label + (page?.preset === key ? " · 추천" : ""), key));
+    }
+    presetSelect.value = page?.preset || "";
+  }
+  const extra = additionalMasks();
+  const names = [...new Set(extra.map(d => typeLabelMap[d.type] || d.type))];
+  presetButton.disabled = !extra.length;
+  document.getElementById("preset-info").textContent = !presetSelect.value
+    ? "기존 선택은 유지됩니다." : extra.length
+      ? names.join(", ") + " · " + extra.length + "건 추가 가능"
+      : "추가로 가릴 탐지 항목이 없습니다.";
+  const count = items.filter(needsReview).length;
+  const warnings = [];
+  if (count) warnings.push("항목별 목록에서 확인 필요 " + count + "건을 검토하세요.");
+  if (presetSelect.value === "MEDICAL") warnings.push("진단명과 환자번호는 직접 확인하세요.");
+  if (presetSelect.value === "TRAVEL") warnings.push("예약번호와 좌석은 직접 확인하세요.");
+  if (presetSelect.value === "SHIPPING") warnings.push("송장번호와 상세주소 누락을 확인하세요.");
+  document.getElementById("review-warning").textContent = warnings.join(" ");
+}
+presetSelect.addEventListener("change", () => updatePresetPanel(getPageDetections(appState.job, appState.currentPage)));
+presetButton.addEventListener("click", () => {
+  const extra = additionalMasks();
+  if (!extra.length) return;
+  pushUndoSnapshot(appState);
+  extra.forEach(det => appState.toggles.set(det.id, true));
+  refreshResultView();
+});
+
 async function refreshResultView() {
   if (!appState.job) return;
 
@@ -384,6 +441,7 @@ async function refreshResultView() {
   });
 
   const pageDetections = getPageDetections(appState.job, appState.currentPage);
+  updatePresetPanel(pageDetections);
   els.detectionItemList.textContent = pageDetections.length ? "" : "이 페이지에서 찾은 정보가 없습니다.";
   let activeTotal = 0;
   const seqByType = {};
@@ -419,6 +477,11 @@ async function refreshResultView() {
     stateTag.className = "text-muted";
     stateTag.textContent = active ? "적용" : "해제";
 
+    if (needsReview(det)) {
+      itemRow.classList.add("needs-review");
+      stateTag.classList.add("review-label");
+      stateTag.textContent = "확인 필요 · " + stateTag.textContent;
+    }
     label.appendChild(chk);
     label.appendChild(title);
     itemRow.appendChild(label);
@@ -487,6 +550,7 @@ async function handleFileSelected(file) {
 }
 
 function clearSelectedFile() {
+  selectedPage = null;
   selectionVersion++;
   els.aboutLink.removeAttribute("target");
   els.aboutLink.removeAttribute("aria-label");

@@ -75,7 +75,7 @@ def check_contract(resp: dict) -> None:
     assert resp["pipeline_mode"] in {"ELECTRONIC_PDF", "SCANNED_PDF", "HYBRID_PDF", "IMAGE"}
     assert resp["page_count"] == len(resp["pages"]) >= 1
     for i, page in enumerate(resp["pages"], start=1):
-        assert set(page) == {"page", "mode", "width", "height"} and page["page"] == i
+        assert set(page) - {"preset"} == {"page", "mode", "width", "height"} and page["page"] == i
         assert page["mode"] in {"ELECTRONIC", "SCANNED", "IMAGE"}
         assert isinstance(page["width"], float) and isinstance(page["height"], float)
     assert set(resp["summary"]) == {"detected_count", "by_type"}
@@ -103,7 +103,7 @@ def test_PNG_송장():
     resp = call(dataset("01_shipping_label.png"), "IMAGE")
     check_contract(resp)
     assert resp["pipeline_mode"] == "IMAGE"
-    assert resp["pages"] == [{"page": 1, "mode": "IMAGE", "width": 900.0, "height": 600.0}]
+    assert {k:v for k,v in resp["pages"][0].items() if k!="preset"} == {"page": 1, "mode": "IMAGE", "width": 900.0, "height": 600.0}
     types_ = set(resp["summary"]["by_type"])
     assert {"NAME", "PHONE", "ADDRESS", "CODE"} <= types_
     assert resp["text_boxes"]
@@ -253,7 +253,7 @@ def test_응답이_docs06_예시와_같은_구조():
     resp = call(dataset("05_hybrid_doc.pdf"), "PDF")
     example_keys = ["ok", "job_id", "pipeline_mode", "page_count", "pages", "summary", "detections", "text_boxes"]
     assert list(resp) == example_keys
-    assert list(resp["pages"][0]) == ["page", "mode", "width", "height"]
+    assert [k for k in resp["pages"][0] if k!="preset"] == ["page", "mode", "width", "height"]
     assert list(resp["summary"]) == ["detected_count", "by_type"]
     assert list(resp["detections"][0])[:6] == ["id", "page", "type", "source", "score", "polygon"]
     assert list(resp["text_boxes"][0]) == ["id", "page", "polygon"]

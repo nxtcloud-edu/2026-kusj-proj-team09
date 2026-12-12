@@ -313,3 +313,11 @@ dd { color: var(--muted); line-height: 1.65; }
   .result-card .editor-toolbar__right .btn { font-size: 12px; }
   .sample { width: 30%; }
 }
+
+.preset-box { padding: 12px; margin-bottom: 12px; background: var(--soft); border-radius: 12px; }
+.preset-box label { font-weight: 700; }
+.preset-controls { display: flex; gap: 6px; margin: 6px 0; }
+.preset-controls select { min-width: 0; flex: 1; border: 1px solid var(--border); border-radius: 8px; padding: 6px; font: inherit; color: var(--ink); background: white; }
+.preset-box small { display: block; color: var(--muted); }
+#review-warning:not(:empty), .review-label { color: #914610; font-weight: 700; }
+.detection-row.needs-review { border-left: 3px solid #b36221; padding-left: 6px; }

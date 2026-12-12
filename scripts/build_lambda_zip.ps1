@@ -136,6 +136,7 @@ Remove-IfExists (Join-Path $Pkg 'models')
 # 3. 워커 코드와 모델
 Get-ChildItem -LiteralPath (Join-Path $Root 'lambda-worker') -File -Filter '*.py' |
     ForEach-Object { Copy-Item $_.FullName $Pkg }
+Copy-Item -LiteralPath (Join-Path $Root 'lambda-worker\korean_regions.txt') -Destination $Pkg
 $modelFiles = @(
     'ner\model_int8.onnx', 'ner\tokenizer.json', 'ner\id2label.json',
     'face\face_detection_yunet_2023mar.onnx',
