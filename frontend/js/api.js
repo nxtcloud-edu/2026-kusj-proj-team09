@@ -80,7 +80,10 @@ export async function fetchMaskTypes() {
   ];
 
   try {
-    const data = await apiRequest("/mask-types", { method: "GET" });
+    const data = await apiRequest("/mask-types", {
+      method: "GET",
+      signal: AbortSignal.timeout(3000),
+    });
     if (data && Array.isArray(data.mask_types) && data.mask_types.length > 0) {
       return data.mask_types;
     }
