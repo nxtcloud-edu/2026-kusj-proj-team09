@@ -21,6 +21,9 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 h1, h2 { font-size: 20px; letter-spacing: -.045em; }
 h3 { font-size: 16px; }
 button, input { font: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+.site-nav { display: flex; align-items: center; }
+.site-nav a:hover { background: var(--soft); }
 button { background: none; border: 0; }
 :focus-visible { outline: 3px solid #09896e; outline-offset: 2px; }
 .hidden { display: none !important; }
@@ -256,6 +259,8 @@ dd { color: var(--muted); line-height: 1.65; }
   .top-bar__inner { min-height: 58px; }
   .logo, h2, .terms h3 { font-size: 18px; }
   .logo svg { width: 27px; }
+  .site-nav .btn { padding-inline: 7px; }
+  .site-nav .icon { display: none; }
   .top-bar__inner, .container { width: min(94%, 580px); }
   .container, .container:has(.result-card:not(.hidden)) { padding-block: 12px; }
   .disclaimer-card, .upload-card, .editor-layout { display: block; }
@@ -298,6 +303,8 @@ dd { color: var(--muted); line-height: 1.65; }
   .sidebar-block + .sidebar-block { margin: 0; }
 }
 @media (max-width: 370px) {
+  .logo { gap: 5px; font-size: 16px; }
+  .site-nav .btn { padding-inline: 4px; }
   .btn, .btn-group .btn { padding-inline: 5px; }
   .file-pane, .mask-options { padding-inline: 10px; }
   .radio-group { gap: 5px; }

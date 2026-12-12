@@ -57,7 +57,7 @@ for ($parent = $sourceDir; $null -ne $parent; $parent = $parent.Parent) {
     if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked source paths are not allowed.' }
 }
 # Enumerate each approved directory individually, checking links before descending.
-$assets = @('index.html', 'styles.css', 'config.js', 'js/api.js', 'js/app.js', 'js/file-processor.js',
+$assets = @('index.html', 'styles.css', 'about.html', 'about.css', 'waybill.png', 'js/waybill.js', 'config.js', 'js/api.js', 'js/app.js', 'js/file-processor.js',
             'js/mask-controller.js', 'js/mask-editor.js', 'js/mask-exporter.js', 'js/state.js', 'js/storage-history.js')
 $files = @{}
 foreach ($subdir in @('', 'js')) {

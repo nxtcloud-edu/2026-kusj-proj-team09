@@ -37,7 +37,7 @@ const server = createServer(async (req, res) => {
       body = body.toString().replaceAll("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/", "/vendor/")
         .replaceAll("https://unpkg.com/pdf-lib@1.17.1/dist/", "/vendor/");
     }
-    res.setHeader("Content-Type", { ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8" }[extname(file)] || "application/octet-stream");
+    res.setHeader("Content-Type", { ".png":"image/png", ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8" }[extname(file)] || "application/octet-stream");
     res.end(body);
   } catch { res.writeHead(404).end(); }
 });
@@ -69,6 +69,91 @@ async function imagePixels(page, bytes) {
     return [bitmap.width,bitmap.height,channel(70,80),channel(300,400),channel(400,400)];
   }, Array.from(bytes));
 }
+async function waybillScenario(browser, viewport) {
+  const context = await browser.newContext({viewport, hasTouch:viewport.width < 768});
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  let posts = 0, failImage = false, failJob = false, releaseTypes;
+  const gate = new Promise(resolve => releaseTypes = resolve);
+  const faults = [];
+  page.on("pageerror", error => faults.push(error.message));
+  await context.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) {
+      faults.push("unexpected external request");
+      return route.abort();
+    }
+    if (failImage && url.pathname === "/waybill.png") return route.fulfill({status:404});
+    if (!url.pathname.startsWith("/api/")) return route.continue();
+    if (url.pathname.endsWith("/mask-types")) {
+      await gate;
+      return route.fulfill({json:{mask_types:types}});
+    }
+    if (!url.pathname.endsWith("/jobs") || req.method() !== "POST") {
+      faults.push("unexpected request: " + url.pathname);
+      return route.abort();
+    }
+    posts++;
+    const form = await new Response(req.postDataBuffer(), {headers:{"content-type":req.headers()["content-type"]}}).formData();
+    const file = form.get("file");
+    assert.equal(file.name, "upload");
+    assert.equal(file.type, "image/png");
+    if (failJob) return route.fulfill({status:503,json:{error:{code:"WORKER_ERROR"}}});
+    return route.fulfill({json:{job_id:id,file_type:"IMAGE",page_count:1,
+      pages:[{page:1,width:900,height:600}],detections:[{id:"d",type:"PHONE",page:1,polygon:box(139,160,160,30)}],
+      text_boxes:[],summary:{detected_count:1}}});
+  });
+  try {
+    await page.goto(origin+"/about.html");
+    await page.locator("main [data-try-waybill]").evaluate(button => {button.click(); button.click();});
+    await page.waitForSelector("#btn-accept-disclaimer");
+    assert.equal(posts,0);
+    await page.check("#chk-disclaimer");
+    await page.click("#btn-accept-disclaimer");
+    assert.equal(posts,0);
+    releaseTypes();
+    await page.waitForSelector("#result-type-list input");
+    assert.equal(posts,1);
+    assert.equal(await page.evaluate(()=>sessionStorage.length),0);
+    assert.deepEqual((await imagePixels(page,(await download(page)).data)).slice(0,2),[900,600]);
+    await page.click("#btn-new-file");
+    await page.reload();
+    await page.waitForSelector("#btn-select-file:enabled");
+    assert.equal(posts,1);
+    await page.goBack();
+    await page.waitForSelector("footer [data-try-waybill]:enabled");
+    await page.click("footer [data-try-waybill]");
+    await page.waitForSelector("#result-type-list input");
+    assert.equal(posts,2);
+    await page.click("#btn-new-file");
+    await page.click("#about-link");
+    failImage = true;
+    await page.click("main [data-try-waybill]");
+    await page.waitForSelector("#btn-retry-waybill:visible");
+    assert.equal(posts,2);
+    assert.ok(await page.locator("#btn-select-file").isEnabled());
+    failImage = false;
+    failJob = true;
+    await page.click("#btn-retry-waybill");
+    await page.waitForSelector('#error-banner[data-code="WORKER_ERROR"]');
+    assert.equal(posts,3);
+    failJob = false;
+    await page.click("#btn-start-detect");
+    await page.waitForSelector("#result-type-list input");
+    assert.equal(posts,4);
+    await page.click("#btn-new-file");
+    await page.goto(origin+"/#waybill");
+    await page.waitForSelector("#btn-select-file:enabled");
+    assert.equal(posts,4);
+    assert.deepEqual(faults,[]);
+    console.log("PASS",viewport.width,"waybill consent, auto-start, one-time navigation, retry, download");
+  } finally {
+    releaseTypes();
+    await context.close();
+  }
+}
+
 async function scenario(browser, viewport) {
   const mobile = viewport.width < 768;
   const context = await browser.newContext({viewport, hasTouch:mobile, serviceWorkers:"block"});
@@ -143,6 +228,27 @@ async function scenario(browser, viewport) {
     await page.goto(origin);
     assert.ok(await page.locator("#btn-select-file").isDisabled());
     await capture("consent");
+    await page.click("#about-link");
+    await page.waitForURL(origin + "/about.html");
+    const start = page.locator("main [data-try-waybill]");
+    const startBox = await start.boundingBox();
+    assert.ok(startBox.y + startBox.height <= viewport.height);
+    await capture("about");
+    const maskColor = () => page.locator(".waybill dd span").first().evaluate(el => getComputedStyle(el).backgroundColor);
+    const masked = await maskColor();
+    const recipient = page.getByText("김가상", {exact:true});
+    assert.ok(await recipient.isHidden());
+    await page.getByText("원본", {exact:true}).click();
+    assert.notEqual(await maskColor(), masked);
+    assert.ok(await recipient.isVisible());
+    await capture("about-original");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await maskColor(), masked);
+    await page.locator("summary").last().click();
+    assert.ok(await page.locator("details").last().locator("p").first().isVisible());
+    await page.getByRole("link", {name:"내 파일로 시작하기"}).click();
+    await page.waitForURL(origin + "/");
+    assert.ok(await page.locator("#disclaimer-section").isVisible());
     assert.equal(await page.locator("#btn-mock-preview").count(),0);
     assert.ok(await page.locator("#upload-section").isHidden());
     await page.click("#btn-history");
@@ -176,6 +282,12 @@ async function scenario(browser, viewport) {
     assert.ok(await page.locator('#mask-type-grid input[value="PHONE"]').isChecked());
     assert.equal(await page.locator('#mask-type-grid input[value="BIRTH_DATE"]').isChecked(),true);
     await capture("file");
+    const popup = page.waitForEvent("popup");
+    await page.click("#about-link");
+    const about = await popup;
+    await about.waitForURL(origin + "/about.html");
+    await about.close();
+    assert.ok(await page.locator("#btn-start-detect").isEnabled());
     await page.click("#btn-clear-file");
     await capture("upload");
     await page.click("#btn-deselect-all-types");
@@ -438,5 +550,8 @@ try {
   execFileSync(process.env.QA_PYTHON || "python",[resolve(here,"large_fixture.py"),largePath]);
   browser = await chromium.launch({channel:process.env.QA_CHANNEL || "msedge",headless:true});
   console.log("Chromium engine",browser.version());
-  for (const viewport of [{width:1440,height:900},{width:390,height:844}]) await scenario(browser,viewport);
+  for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+    await waybillScenario(browser,viewport);
+    await scenario(browser,viewport);
+  }
 } finally { await browser?.close(); server.close(); await rm(temp,{recursive:true,force:true}); }

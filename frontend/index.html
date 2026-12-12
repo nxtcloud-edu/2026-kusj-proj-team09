@@ -20,7 +20,8 @@
           <path stroke="white" stroke-width="3" d="M7 9h18M7 23h11"/>
           <path stroke="#65e1b2" stroke-width="6" d="M7 16h18"/>
         </svg>민감정보 마스킹</h1>
-      <nav>
+      <nav class="site-nav" aria-label="주요 메뉴">
+        <a id="about-link" class="btn" href="./about.html" rel="noopener">서비스 소개</a>
         <button type="button" id="btn-history" class="btn btn--ghost">
           <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M3 4v5h5M3.6 9a9 9 0 1 1 .6 7M12 7v5l3 2"/></svg>작업 이력</button>
       </nav>
@@ -32,6 +33,7 @@
     <div id="error-banner" class="alert alert--error hidden" role="alert">
       <strong id="error-title">오류</strong>
       <p id="error-message"></p>
+      <button type="button" id="btn-retry-waybill" class="btn btn--secondary hidden">가상 송장 다시 불러오기</button>
     </div>
 
     <!-- 1. 면책 동의 섹션 (FR-8) -->
