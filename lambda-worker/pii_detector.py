@@ -199,7 +199,7 @@ _ANCHORS: dict[str, tuple[str, ...]] = {
         "성명", "이름", "받는분", "받는사람", "받으시는분", "수령인", "수취인", "수신인",
         "예금주", "고객명", "성함", "담당자", "작성자", "신청인",
     ),
-    "ADDRESS": ("주소", "배송지", "배송주소", "도착지", "받는주소", "거주지", "자택주소"),
+    "ADDRESS": ("주소", "배송지", "배송주소", "도착지", "받는주소", "거주지", "자택주소", "등록기준지"),
     "ACCOUNT": ("계좌번호", "계좌", "입금계좌", "환불계좌"),
     "PHONE": (
         "연락처", "전화번호", "휴대폰번호", "휴대전화", "휴대폰", "핸드폰번호", "핸드폰",
@@ -383,6 +383,35 @@ def merge_spans(*groups: list[Span]) -> list[Span]:
     return sorted(kept, key=lambda s: (s.start, s.end, s.type))
 
 
+_STREET = re.compile(
+    r"(?:[가-힣]{1,8}[시도군구읍면]\s*){1,4}[가-힣0-9·]{1,15}(?:로|길|동|리)\s*"
+    r"\d+(?:-\d+)?(?:번지)?(?:\s*\([^()]+\))?"
+)
+_DETAIL = re.compile(r"\([가-힣0-9 ,.-]+(?:동|리|가|아파트)[가-힣0-9 ,.-]*\)|(?:\d+동\s*)?\d+호")
+
+
+def _address_lines(boxes: list[TextBox]) -> list[Span]:
+    """라벨 없는 도로명·지번 줄과 바로 아래에 정렬된 상세주소를 연결한다."""
+    spans = []
+    for box in boxes:
+        label = _ANCHOR_RE.match(box.text)
+        if label and _keyword_type(label) != "ADDRESS":
+            continue
+        value = label.group("value") if label else box.text
+        if not _STREET.fullmatch(value.strip()):
+            continue
+        start = box.offset + (label.start("value") if label else 0)
+        spans.append(Span(start, box.offset + len(box.text), "ADDRESS", SOURCE_REGEX, 0.94))
+        _, y, h, left, _ = _geometry(box.polygon)
+        for other in boxes:
+            if not _DETAIL.fullmatch(other.text.strip()):
+                continue
+            _, cy, _, x, _ = _geometry(other.polygon)
+            if 0.5 * h < cy - y <= 1.7 * h and abs(x - left) <= h:
+                spans.append(Span(other.offset, other.offset + len(other.text), "ADDRESS", SOURCE_ANCHOR, 0.9))
+    return spans
+
+
 def detect_text(text: str, boxes: list[TextBox] | None = None) -> list[Span]:
     """1~3단계를 모두 돌려 병합한 구간을 반환한다.
 
@@ -391,7 +420,21 @@ def detect_text(text: str, boxes: list[TextBox] | None = None) -> list[Span]:
     """
     from ner_detector import detect_ner
 
-    groups = [detect_regex(text), detect_ner(text)]
+    ner = detect_ner(text)
+    groups = [detect_regex(text)]
     if boxes:
-        groups.append(detect_anchor(boxes))
+        groups.extend([detect_anchor(boxes), _address_lines(boxes)])
+        if "운전면허증" in re.sub(r"\s+", "", text):
+            # 면허증의 발급기관과 관인에 찍힌 지명은 소지자의 주소가 아니다.
+            seals = set()
+            for b in boxes:
+                value = b.text.strip()
+                if re.fullmatch(r"\d{2}-\d{2}-\d{6}-\d{2}", value) or (
+                    re.fullmatch(r"[A-Z0-9]{6}", value) and not value.isdigit() and not value.isalpha()
+                ):
+                    groups.append([Span(b.offset, b.offset + len(b.text), "LICENSE", SOURCE_ANCHOR, 0.95)])
+                if "경찰청장" in value or re.fullmatch(r"[가-힣]{2,4}(?:특별|광역)", value):
+                    seals.update(range(b.offset, b.offset + len(b.text)))
+            ner = [s for s in ner if s.type != "ADDRESS" or s.start not in seals]
+    groups.append(ner)
     return merge_spans(*groups)

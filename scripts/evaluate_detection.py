@@ -33,7 +33,7 @@ import lambda_function
 
 COVER_RATIO = 0.5
 IOU_MIN = 0.3
-TEXT_TYPES = {"RRN", "PHONE", "EMAIL", "CARD", "ACCOUNT", "BIRTH_DATE", "NAME", "ADDRESS"}
+TEXT_TYPES = {"LICENSE","RRN", "PHONE", "EMAIL", "CARD", "ACCOUNT", "BIRTH_DATE", "NAME", "ADDRESS"}
 EXPECTED_ERRORS = {
     "12_corrupted.png": "CORRUPTED_FILE",
     "12_encrypted.pdf": "ENCRYPTED_PDF",
