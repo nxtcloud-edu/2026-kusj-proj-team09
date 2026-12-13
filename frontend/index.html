@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>자동 민감정보 마스킹 서비스</title>
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="./styles.css" />
   <!-- PDF.js 라이브러리 (브라우저에서 원본 PDF를 페이지별로 직접 렌더링) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -16,9 +17,9 @@
     <div class="top-bar__inner">
       <h1 class="logo">
         <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32">
-          <rect width="32" height="32" rx="8" fill="#103e39"/>
+          <rect width="32" height="32" rx="8" fill="#2A3D17"/>
           <path stroke="white" stroke-width="3" d="M7 9h18M7 23h11"/>
-          <path stroke="#65e1b2" stroke-width="6" d="M7 16h18"/>
+          <path stroke="#B8D98A" stroke-width="6" d="M7 16h18"/>
         </svg>민감정보 마스킹</h1>
       <nav class="site-nav" aria-label="주요 메뉴">
         <a id="about-link" class="btn" href="./about.html" rel="noopener">서비스 소개</a>
@@ -42,18 +43,18 @@
         <h2>문서 속 개인정보를<br>자동으로 가리세요</h2>
         <svg viewBox="0 0 264 182" class="sample" aria-hidden="true">
           <g transform="rotate(-8 128 91)">
-            <rect x="26" y="30" width="196" height="130" rx="9" fill="#95cfba"/>
+            <rect x="26" y="30" width="196" height="130" rx="9" fill="#C3D8A4"/>
           </g>
           <g transform="rotate(5 138 90)">
-            <rect x="43" y="22" width="196" height="130" rx="9" fill="white" stroke="#204d44" stroke-width="2"/>
-            <path stroke="#214a43" stroke-width="6" d="M61 43h58"/>
-            <path stroke="#bfd4cb" stroke-width="4" d="M61 63h30m-30 19h47m-47 19h35m-35 19h28m12 0h42"/>
-            <path stroke="#152e2b" stroke-width="10" d="M99 63h54m-37 19h29m-41 19h50"/>
-            <rect x="170" y="57" width="51" height="67" rx="3" fill="#dff2ea"/>
-            <circle cx="195" cy="80" r="13" fill="#7db5a3"/>
-            <path d="M173 118q3-23 22-23t23 23" fill="#7db5a3"/>
-            <path stroke="#152e2b" stroke-width="10" d="M178 79h34"/>
-            <path stroke="#008161" stroke-width="2" fill="none" d="M165 65V52h13m35 0h13v13m0 51v13h-13m-35 0h-13v-13"/>
+            <rect x="43" y="22" width="196" height="130" rx="9" fill="white" stroke="#3A541C" stroke-width="2"/>
+            <path stroke="#3A541C" stroke-width="6" d="M61 43h58"/>
+            <path stroke="#CDD8BE" stroke-width="4" d="M61 63h30m-30 19h47m-47 19h35m-35 19h28m12 0h42"/>
+            <path stroke="#222720" stroke-width="10" d="M99 63h54m-37 19h29m-41 19h50"/>
+            <rect x="170" y="57" width="51" height="67" rx="3" fill="#EDF4E2"/>
+            <circle cx="195" cy="80" r="13" fill="#8CA966"/>
+            <path d="M173 118q3-23 22-23t23 23" fill="#8CA966"/>
+            <path stroke="#222720" stroke-width="10" d="M178 79h34"/>
+            <path stroke="#4A6B22" stroke-width="2" fill="none" d="M165 65V52h13m35 0h13v13m0 51v13h-13m-35 0h-13v-13"/>
           </g>
         </svg>
         <p>PNG · JPG · PDF</p>
@@ -149,7 +150,7 @@
 
         <div class="editor-toolbar__right">
           <button type="button" id="btn-hold-original" aria-label="누르는 동안 원본 보기" title="누르는 동안 원본 보기" class="btn btn--ghost btn--sm">
-            누르면 원본
+            원본 보기
           </button>
           <button type="button" id="btn-save-result" class="btn btn--secondary btn--sm">
             24시간 보관
@@ -170,7 +171,7 @@
         </div>
       </div>
 
-      <!-- 반자동·수동 보정 도구 및 통합 Undo/Redo 바 (#45, #46) -->
+      <!-- 반자동·수동 보정 도구, 마스킹 색상 2종, 통합 Undo/Redo 바 (#45, #46) -->
       <div id="edit-toolbar" class="edit-toolbar">
         <div class="edit-tool-group" role="group" aria-label="보정 도구 선택">
           <button type="button" id="btn-tool-select" class="btn btn--tool btn--sm is-active" data-tool="select">
@@ -181,6 +182,18 @@
           </button>
           <button type="button" id="btn-tool-brush" class="btn btn--tool btn--sm" data-tool="brush">
             브러시
+          </button>
+        </div>
+
+        <div class="mask-color-group" role="group" aria-label="마스킹 색상 선택">
+          <span class="mask-color-label">가림 색</span>
+          <button type="button" id="btn-mask-color-dark" class="btn btn--color is-active" data-mask-color="#222720" aria-pressed="true">
+            <span class="color-swatch" style="background: #222720;" aria-hidden="true"></span>
+            짙은 차콜
+          </button>
+          <button type="button" id="btn-mask-color-light" class="btn btn--color" data-mask-color="#C8CEC4" aria-pressed="false">
+            <span class="color-swatch" style="background: #C8CEC4;" aria-hidden="true"></span>
+            밝은 회색
           </button>
         </div>
 

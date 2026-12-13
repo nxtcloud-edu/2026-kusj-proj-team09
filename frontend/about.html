@@ -6,6 +6,7 @@
   <script type="module" src="./js/waybill.js"></script>
   <title>서비스 소개 · 민감정보 마스킹</title>
   <meta name="description" content="이미지와 PDF에서 개인정보를 찾아 가리고, 직접 확인한 뒤 내려받으세요." />
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./about.css" />
 </head>
@@ -14,9 +15,9 @@
     <div class="top-bar__inner">
       <a class="logo" href="./">
         <svg viewBox="0 0 32 32" aria-hidden="true" width="32" height="32">
-          <rect width="32" height="32" rx="8" fill="#103e39"/>
+          <rect width="32" height="32" rx="8" fill="#2A3D17"/>
           <path stroke="white" stroke-width="3" d="M7 9h18M7 23h11"/>
-          <path stroke="#65e1b2" stroke-width="6" d="M7 16h18"/>
+          <path stroke="#B8D98A" stroke-width="6" d="M7 16h18"/>
         </svg>민감정보 마스킹</a>
       <nav class="site-nav" aria-label="주요 메뉴">
         <a class="btn" href="#process">이용 방법</a>
@@ -29,17 +30,16 @@
     <section class="overview" aria-labelledby="intro-title">
       <div class="overview-copy">
         <h1 id="intro-title">보여주고 싶은 것만,<br><em>개인정보는 가리고.</em></h1>
-        <p>중고거래 영수증부터 택배 송장, 각종 증명서까지.<br>AI가 개인정보를 찾고, 내가 직접 확인해 가립니다.</p>
+        <p class="overview-lead">중고거래 영수증부터 택배 송장, 각종 증명서까지.<br>AI가 개인정보를 찾고, 내가 직접 확인해 가립니다.</p>
+        <p class="trust-note">* 업로드한 정보는 분석 후 즉시 삭제되며, 목적 외에는 사용되지 않습니다.</p>
         <div class="actions">
-          <button class="btn btn--primary" data-try-waybill>가상 송장으로 체험하기
-            <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
-          </button>
+          <button class="btn btn--primary" data-try-waybill>가상 송장으로 체험하기</button>
           <a class="btn" href="./">내 파일로 시작하기</a>
         </div>
         <p class="trial-note">내 파일을 올리지 않아도 실제 AI가 분석합니다.</p>
       </div>
 
-      <div class="demo" role="group" aria-label="가상 배송장 마스킹 전후 비교">
+      <div class="demo" role="group" aria-label="가상 송장 마스킹 전후 비교">
         <div class="parcel">
           <div class="waybill">
             <div class="route">
@@ -48,7 +48,7 @@
                 <path fill="white" d="M33 11h6l4 6H33z"/>
                 <g fill="currentColor" stroke="white" stroke-width="2"><circle cx="10" cy="25" r="6"/><circle cx="37" cy="25" r="6"/></g>
               </svg>
-              배송장 <small>예시</small><b>09 – A</b>
+              송장<b>09 – A</b>
             </div>
             <dl>
               <div><dt>받는 분</dt><dd><span><span>김가상</span></span></dd></div>
@@ -73,34 +73,34 @@
       <div class="scenes">
         <article>
           <svg viewBox="0 0 100 86" aria-hidden="true">
-            <path d="M21 7h58v73l-7-5-7 5-7-5-8 5-8-5-7 5-7-5-7 5Z" fill="#fff" stroke="#245e51" stroke-width="2"/>
-            <path d="M31 20h22m-22 9h36M31 61h11m8 0h19" stroke="#89bcac" stroke-width="4"/>
-            <path d="M31 45h37" stroke="currentColor" stroke-width="11"/>
+            <path d="M21 7h58v73l-7-5-7 5-7-5-8 5-8-5-7 5-7-5-7 5Z" fill="#fff" stroke="#4A6B22" stroke-width="2"/>
+            <path d="M31 20h22m-22 9h36M31 61h11m8 0h19" stroke="#B5CF8E" stroke-width="4"/>
+            <path d="M31 45h37" stroke="#242923" stroke-width="11"/>
           </svg>
           <h3>중고거래 구매 인증</h3>
           <p>구매일과 금액은 남기고 영수증의 카드번호만 가리세요.</p>
         </article>
         <article>
           <svg viewBox="0 0 100 86" aria-hidden="true">
-            <path d="m9 25 41-17 41 17v38L50 80 9 63Z" fill="#e3be8d" stroke="#664f36" stroke-width="2"/>
-            <path d="m9 25 41 17 41-17M50 42v38" fill="none" stroke="#664f36" stroke-width="2"/>
-            <path d="m24 19 41 17v14l10-4V32L34 15Z" fill="#fff0cf"/>
+            <path d="m9 25 41-17 41 17v38L50 80 9 63Z" fill="#E6C99E" stroke="#6E583D" stroke-width="2"/>
+            <path d="m9 25 41 17 41-17M50 42v38" fill="none" stroke="#6E583D" stroke-width="2"/>
+            <path d="m24 19 41 17v14l10-4V32L34 15Z" fill="#FAF0DA"/>
             <path d="m17 37 24 10v19L17 56Z" fill="#fff"/>
-            <path d="m21 46 16 7" stroke="currentColor" stroke-width="5"/>
+            <path d="m21 46 16 7" stroke="#242923" stroke-width="5"/>
           </svg>
           <h3>택배 발송 확인</h3>
           <p>송장 사진을 올리기 전에 받는 분의 이름과 주소, 연락처를 가리세요.</p>
         </article>
         <article>
           <svg viewBox="0 0 100 86" aria-hidden="true">
-            <path d="M26 14h60v64H26z" fill="#b2d9ca"/>
-            <path d="M14 6h62v64H14z" fill="#fff" stroke="#245e51" stroke-width="2"/>
-            <path d="M29 18h32M23 32h19m-19 13h37" stroke="#89bcac" stroke-width="4"/>
-            <path d="M46 32h22" stroke="currentColor" stroke-width="9"/>
-            <circle cx="61" cy="57" r="7" fill="none" stroke="#b9533a" stroke-width="2"/>
+            <path d="M26 14h60v64H26z" fill="#DCEAC6"/>
+            <path d="M14 6h62v64H14z" fill="#fff" stroke="#4A6B22" stroke-width="2"/>
+            <path d="M29 18h32M23 32h19m-19 13h37" stroke="#B5CF8E" stroke-width="4"/>
+            <path d="M46 32h22" stroke="#242923" stroke-width="9"/>
+            <circle cx="61" cy="57" r="7" fill="none" stroke="#C55A3B" stroke-width="2"/>
           </svg>
           <h3>증명서 제출</h3>
-          <p>제출처에서 요구하는 정보는 남기고 주민등록번호 뒷자리만 가리세요.</p>
+          <p>제출처에서 요구하는 필수 정보는 유지하되, 민감정보는 마스킹 처리하세요.</p>
         </article>
       </div>
     </section>
@@ -110,7 +110,7 @@
       <ol class="steps">
         <li><h3>파일 선택</h3><p>이미지나 PDF를 고르고 가릴 정보의 유형을 선택합니다.</p></li>
         <li><h3>AI 자동 탐지</h3><p>문서에서 이름, 전화번호, 얼굴 등을 찾아 미리보기에 표시합니다.</p></li>
-        <li><h3>확인 후 다운로드</h3><p>놓친 곳은 직접 가리고, 잘못 가린 곳은 눌러서 해제하세요.</p></li>
+        <li><h3>확인 후 다운로드</h3><p>AI가 놓친 곳은 직접 가리고, 잘못 가린 곳은 눌러서 해제하세요.</p></li>
       </ol>
     </section>
 
@@ -124,26 +124,26 @@
         <title id="flow-title">AWS 문서 처리 흐름</title>
         <desc id="flow-desc">Amplify에서 열린 브라우저가 API Gateway를 통해 EC2에 요청합니다. Lambda는 탐지 좌표를 반환하고 RDS는 작업 이력을 기록합니다. 보관을 선택하면 브라우저가 가린 결과만 S3에 보냅니다.</desc>
         <defs>
-          <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto-start-reverse"><path d="M0 0 6 3 0 6Z" fill="#377767"/></marker>
+          <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto-start-reverse"><path d="M0 0 6 3 0 6Z" fill="#4A6B22"/></marker>
         </defs>
-        <g fill="none" stroke="#377767" stroke-width="1.6" marker-end="url(#arrow)">
+        <g fill="none" stroke="#4A6B22" stroke-width="1.6" marker-end="url(#arrow)">
           <path d="M112 36H278" marker-start="url(#arrow)"/>
           <path d="M332 64V109" marker-start="url(#arrow)"/>
           <path d="M278 52H208V174"/>
           <path d="M59 64V174" stroke-dasharray="4 4"/>
         </g>
-        <g fill="white" stroke="#a9cfc2">
+        <g fill="white" stroke="#C3D7A4">
           <rect x="5" y="8" width="107" height="56" rx="7"/>
           <rect x="278" y="8" width="108" height="56" rx="7"/>
           <rect x="278" y="109" width="108" height="56" rx="7"/>
           <rect x="154" y="174" width="108" height="56" rx="7"/>
           <rect x="5" y="174" width="108" height="56" rx="7"/>
         </g>
-        <g text-anchor="middle" fill="currentColor" font-size="15" font-weight="bold">
+        <g text-anchor="middle" fill="currentColor" font-size="15" font-weight="700">
           <text x="59" y="31">브라우저</text><text x="332" y="31">EC2</text><text x="332" y="132">Lambda</text>
           <text x="208" y="197">RDS</text><text x="59" y="197">S3</text>
         </g>
-        <g text-anchor="middle" fill="#325f54" font-size="14">
+        <g text-anchor="middle" fill="#4B622D" font-size="14">
           <text x="59" y="51">Amplify</text><text x="195" y="25">API Gateway</text><text x="332" y="51">파일 검증</text>
           <text x="332" y="152">AI 탐지</text><text x="208" y="217">작업 이력</text><text x="59" y="217">가린 결과물</text>
           <text x="108" y="122">선택 시에만</text>
@@ -180,9 +180,7 @@
   <footer>
     <div class="container">
       <span>고려대학교 세종 · Team 09</span>
-      <button class="btn btn--primary" data-try-waybill>가상 송장으로 체험하기
-        <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
-      </button>
+      <button class="btn btn--primary" data-try-waybill>가상 송장으로 체험하기</button>
     </div>
   </footer>
 </body>

@@ -6,6 +6,7 @@
  */
 
 import { getEffectivePolygon, getPageDetections, getPageEdits, isDetectionActive } from "./mask-controller.js";
+import { resolveMaskColor } from "./state.js";
 
 const PDF_DEFAULT_DPI = 200;
 const PDF_FALLBACK_DPI = 150;
@@ -66,11 +67,11 @@ export function triggerBlobDownload(blob, filename) {
 }
 
 /**
- * 켜진 탐지 영역과 보정 영역을 각각의 좌표 스케일로 완전한 검은색(#000000)으로 칠합니다.
+ * 켜진 탐지 영역과 보정 영역을 선택된 불투명도 100% 단색으로 완전히 덮어씁니다.
  * - 이미지: 탐지 영역은 사본->원본 배율(detScale), 보정 영역은 원본 1:1 배율(editScale=1)
  * - PDF: 탐지·보정 모두 pt 기준이므로 동일한 렌더링 배율(scale) 사용
  */
-function paintSolidBlackMasks(
+function paintSolidMasks(
   ctx,
   state,
   pageNumber,
@@ -79,12 +80,15 @@ function paintSolidBlackMasks(
   editScaleX = detScaleX,
   editScaleY = detScaleY
 ) {
+  const fillColor = resolveMaskColor(state?.maskColor);
+
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
-  ctx.fillStyle = "#000000";
-  ctx.strokeStyle = "#000000";
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = fillColor;
+  ctx.strokeStyle = fillColor;
 
-  // 1. 자동 탐지 결과 중 현재 활성화된 영역만 검은색 단색 채우기
+  // 1. 자동 탐지 결과 중 현재 활성화된 영역만 불투명 단색 채우기
   const detections = getPageDetections(state.job, pageNumber);
   detections.forEach((det) => {
     if (!isDetectionActive(det, state)) return;
@@ -100,7 +104,7 @@ function paintSolidBlackMasks(
     ctx.fill();
   });
 
-  // 2. 사용자 수동/반자동 보정 영역(edits)도 완전한 검은색으로 덮어쓰기
+  // 2. 사용자 수동/반자동 보정 영역(edits)도 불투명 단색으로 덮어쓰기
   const pageEdits = getPageEdits(state.edits, pageNumber);
   pageEdits.forEach((edit) => {
     if (edit.kind === "POLYGON" && Array.isArray(edit.polygon) && edit.polygon.length >= 3) {
@@ -165,8 +169,8 @@ export async function exportMaskedImageBlob(state) {
     // 원본 크기 Canvas에 원본 그대로 그리기 (재인코딩을 통해 EXIF 메타데이터 제거)
     ctx.drawImage(bitmap, 0, 0, origW, origH);
 
-    // 탐지 영역은 사본->원본 배율, 사용자 보정 영역(edits)은 원본 1:1 좌표로 검은색 덮어쓰기
-    paintSolidBlackMasks(ctx, state, 1, copyToOrigX, copyToOrigY, 1, 1);
+    // 탐지 영역은 사본->원본 배율, 사용자 보정 영역(edits)은 원본 1:1 좌표로 불투명 단색 덮어쓰기
+    paintSolidMasks(ctx, state, 1, copyToOrigX, copyToOrigY, 1, 1);
 
     const blob = await canvasToBlobPromise(exportCanvas, mimeType, quality);
     return { blob, ext };
@@ -187,7 +191,7 @@ function dataUrlToUint8Array(dataUrl) {
 }
 
 /**
- * 지정 DPI로 PDF 각 페이지를 렌더링해 검은색 마스킹을 칠한 뒤 새 PDF Blob을 만듭니다.
+ * 지정 DPI로 PDF 각 페이지를 렌더링해 불투명 단색 마스킹을 칠한 뒤 새 PDF Blob을 만듭니다.
  */
 async function renderPdfAtDpi(state, dpi, onProgress) {
   const pdfLib = window.PDFLib;
@@ -220,8 +224,8 @@ async function renderPdfAtDpi(state, dpi, onProgress) {
       const ctx = pageCanvas.getContext("2d");
       await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
 
-      // PDF 좌표(pt) -> 현재 렌더링 픽셀 배율(scale)로 검은색 마스킹 칠하기
-      paintSolidBlackMasks(ctx, state, pageNum, scale, scale, scale, scale);
+      // PDF 좌표(pt) -> 현재 렌더링 픽셀 배율(scale)로 불투명 단색 마스킹 칠하기
+      paintSolidMasks(ctx, state, pageNum, scale, scale, scale, scale);
 
       const jpegDataUrl = pageCanvas.toDataURL("image/jpeg", JPEG_EXPORT_QUALITY);
       const jpegBytes = dataUrlToUint8Array(jpegDataUrl);
