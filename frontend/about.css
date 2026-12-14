@@ -1,6 +1,14 @@
 .about { background: #fff; }
 .about .logo { font-size: 20px; font-weight: 700; letter-spacing: -.03em; }
 .about .container { max-width: 1120px; padding-block: 0 64px; }
+.about .top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+}
 .overview {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -28,11 +36,22 @@
   text-wrap: pretty;
 }
 .trust-note {
-  margin-block: 10px 28px;
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-block: 16px 26px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: #F1F6E9;
+  border: 1px solid #C5D6AE;
+  font-size: 13.5px;
   font-weight: 600;
+  color: #365018;
+  line-height: 1.45;
+}
+.trust-note svg {
+  flex-shrink: 0;
   color: var(--primary);
-  line-height: 1.5;
 }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .about .btn--primary {
@@ -175,12 +194,29 @@
 
 .about h2 { font-size: clamp(23px, 2.3vw, 30px); font-weight: 700; }
 .uses, #process { padding: 48px 0 60px; border-top: 1px solid var(--border); }
-.scenes, .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%; margin: 28px 0 0; }
+.scenes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%; margin: 28px 0 0; }
 .scenes svg { display: block; width: 90px; margin: 0 0 18px -6px; }
 .about h3 { font-size: 19px; font-weight: 700; }
 .scenes p, .steps p, .privacy p { font-size: 16px; font-weight: 400; line-height: 1.7; color: var(--muted); margin-top: 8px; }
-.steps { list-style: none; padding: 0; counter-reset: step; }
-.steps li { counter-increment: step; position: relative; }
+
+.steps {
+  --step-gap: clamp(28px, 3.6vw, 44px);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--step-gap);
+  margin: 28px 0 0;
+  list-style: none;
+  padding: 0;
+  counter-reset: step;
+}
+.steps li {
+  counter-increment: step;
+  position: relative;
+  background: #F2F6EC;
+  border: 1.5px solid #C5D6AE;
+  border-radius: 16px;
+  padding: 24px 26px;
+}
 .steps h3::before {
   content: counter(step, decimal-leading-zero);
   margin-right: 10px;
@@ -188,15 +224,28 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.steps li:not(:last-child)::after {
-  content: ""; position: absolute; top: 8px; right: -11%; width: 10px; height: 10px;
-  border: solid #8EAE58; border-width: 2px 2px 0 0; transform: rotate(45deg);
+.steps p {
+  font-size: 15.5px;
+  line-height: 1.65;
+  margin-top: 10px;
 }
+.steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc(100% + (var(--step-gap) - 12px) / 2);
+  width: 10px;
+  height: 10px;
+  border: solid #6A8A3E;
+  border-width: 2px 2px 0 0;
+  transform: translateY(-50%) rotate(45deg);
+}
+
 .privacy {
   display: grid;
-  grid-template-columns: 1fr 44%;
+  grid-template-columns: 1fr 48%;
   align-items: center;
-  gap: 6%;
+  gap: 4.5%;
   background: var(--soft);
   border-radius: 16px;
   padding: 4%;
@@ -222,14 +271,33 @@
   justify-content: space-between;
   gap: 10px;
   font-size: 17px;
-  padding: 17px 0;
+  padding: 16px 12px;
+  margin-block: 4px;
+  border-radius: 10px;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+#questions summary:hover,
+#questions details[open] summary {
+  background: #F4F8EE;
 }
 #questions summary::-webkit-details-marker { display: none; }
-#questions summary::after { content: "+"; font: 24px/1 sans-serif; color: var(--primary); }
+#questions summary::after {
+  content: "+";
+  font: 24px/1 sans-serif;
+  color: var(--primary);
+  transition: transform 0.15s ease;
+}
+#questions summary:hover::after { transform: scale(1.1); }
 #questions details[open] summary::after { content: "−"; }
-#questions p { max-width: 44em; color: var(--muted); font-weight: 400; line-height: 1.8; padding-bottom: 16px; }
+#questions p {
+  max-width: 44em;
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 1.8;
+  padding: 4px 12px 18px;
+}
 @media (max-width: 768px) {
   .about .logo { font-size: 17px; }
   .about .container { width: min(90%, 500px); }
@@ -237,11 +305,13 @@
   .overview, #questions, .scenes, .steps, .privacy { grid-template-columns: 1fr; }
   .uses, #process { padding: 30px 0; }
   .about h3 { font-size: 17px; }
-  .scenes, .steps, .privacy { gap: 22px; }
-  .scenes p, .steps p, .privacy p { font-size: 15px; margin-top: 4px; }
+  .scenes, .privacy { gap: 22px; }
+  .steps { gap: 14px; }
+  .steps li { padding: 20px; }
+  .scenes p, .privacy p { font-size: 15px; margin-top: 4px; }
+  .steps p { font-size: 15px; margin-top: 6px; margin-left: 0; }
   .scenes article { display: grid; grid-template-columns: 21% 1fr; column-gap: 12px; }
   .scenes svg { grid-row: span 2; width: 100%; margin: 0; align-self: center; }
-  .steps p { margin-left: 30px; }
   .steps li:not(:last-child)::after { display: none; }
   .privacy { padding: 24px 14px; margin-bottom: 18px; }
   .privacy p { margin-top: 12px; }
@@ -250,7 +320,14 @@
   .overview { gap: 32px; padding-block: 36px; }
   .overview-copy h1 { font-size: clamp(26px, 8vw, 40px); }
   .overview-lead { font-size: 16px; margin-top: 14px; }
-  .trust-note { margin-block: 8px 18px; font-size: 13px; }
+  .trust-note {
+    align-items: flex-start;
+    margin-block: 12px 18px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    font-size: 12.5px;
+  }
+  .trust-note svg { margin-top: 2px; }
   .actions { gap: 8px; }
   .actions a, .about .btn--primary { font-size: 14px; padding: 10px 14px; min-height: 46px; }
   .trial-note { font-size: 13px; }
@@ -265,3 +342,9 @@
   .actions a { min-height: 42px; }
   .overview-lead br { display: none; }
 }
+
+/* 동작 줄이기 설정을 안 켠 환경에서만 부드러운 스크롤 적용 */
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+#process, #questions { scroll-margin-top: 72px; }
