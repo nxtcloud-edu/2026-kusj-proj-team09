@@ -8,6 +8,20 @@
 const STORAGE_KEY_CLIENT_ID = "pii_masking_client_id";
 const STORAGE_KEY_DISCLAIMER = "pii_masking_disclaimer_accepted";
 
+/**
+ * 보안 정책상 허용되는 불투명도 100% 단색 마스킹 프리셋 2종
+ */
+export const MASK_COLORS = Object.freeze({
+  DARK: "#222720",  // 짙은 차콜 (기본값)
+  LIGHT: "#C8CEC4", // 밝은 회색 (인쇄·밝은 배경용)
+});
+
+export const DEFAULT_MASK_COLOR = MASK_COLORS.DARK;
+
+export function resolveMaskColor(color) {
+  return color === MASK_COLORS.LIGHT ? MASK_COLORS.LIGHT : MASK_COLORS.DARK;
+}
+
 export function getOrCreateClientId() {
   let clientId = localStorage.getItem(STORAGE_KEY_CLIENT_ID);
   if (!clientId) {
@@ -38,6 +52,7 @@ export const appState = {
   job: null,                 // POST /api/v1/jobs 응답 데이터 (job_id, pages, detections, text_boxes)
   enabledTypes: new Set(),   // 켜진 마스킹 유형 집합
   rrnMode: "BACK_ONLY",      // 주민등록번호 가림 모드 ("BACK_ONLY" | "FULL")
+  maskColor: DEFAULT_MASK_COLOR, // 마스킹 단색 프리셋 (불투명도 100% 고정)
   toggles: new Map(),        // 탐지 결과 개별 켜기/끄기 맵 (detectionId -> boolean, 유형 설정보다 우선)
   edits: [],                 // 사용자 수동/반자동 보정 영역 목록 (POLYGON, RECT, STROKE)
   undoStack: [],             // 실행 취소 스택

@@ -11,6 +11,7 @@ import {
   polygonArea,
   isDetectionActive,
 } from "./mask-controller.js";
+import { resolveMaskColor } from "./state.js";
 
 const MAX_UNDO_HISTORY = 50;
 const DRAG_THRESHOLD_PX = 6; // CSS 픽셀 기준
@@ -313,20 +314,21 @@ export function attachCanvasEditor({
   const drawLivePreview = (tool) => {
     restoreBaseCanvas();
     ctx.save();
+    const maskFill = resolveMaskColor(state.maskColor);
 
     if (tool === "select" && startPt && currentPt) {
       const r = normalizeRect(startPt, currentPt);
-      ctx.fillStyle = "rgba(14, 165, 233, 0.16)";
+      ctx.fillStyle = "rgba(74, 107, 34, 0.16)";
       ctx.fillRect(r.x, r.y, r.w, r.h);
-      ctx.strokeStyle = "#0284c7";
+      ctx.strokeStyle = "#4A6B22";
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 4]);
       ctx.strokeRect(r.x, r.y, r.w, r.h);
     } else if (tool === "rect" && startPt && currentPt) {
       const r = normalizeRect(startPt, currentPt);
-      ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+      ctx.fillStyle = maskFill;
       ctx.fillRect(r.x, r.y, r.w, r.h);
-      ctx.strokeStyle = "#3b82f6";
+      ctx.strokeStyle = "#4A6B22";
       ctx.lineWidth = 2;
       ctx.strokeRect(r.x, r.y, r.w, r.h);
     } else if (tool === "brush" && brushPointsCanvas.length > 0) {
@@ -342,7 +344,7 @@ export function attachCanvasEditor({
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.lineWidth = diameter;
-      ctx.strokeStyle = "#000000";
+      ctx.strokeStyle = maskFill;
       ctx.stroke();
     }
 

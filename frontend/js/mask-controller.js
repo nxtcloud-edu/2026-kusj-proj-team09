@@ -4,6 +4,8 @@
  * - 08. 프론트엔드 UX 4장(미리보기·좌표 변환) & 05. REST API 1.3장(좌표계) 기준
  */
 
+import { resolveMaskColor } from "./state.js";
+
 if (typeof window !== "undefined" && window.pdfjsLib) {
   window.pdfjsLib.GlobalWorkerOptions.workerSrc =
     "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
@@ -22,6 +24,12 @@ export async function loadPdfDocument(file) {
     await loadingTask.destroy();
     if (error.name === "PasswordException") {
       throw Object.assign(new Error("암호를 해제한 PDF를 선택해 주세요."), { code: "ENCRYPTED_PDF" });
+    }
+    if (error.name === "InvalidPDFException" || /invalid pdf structure/i.test(error.message || "")) {
+      throw Object.assign(
+        new Error("손상되었거나 올바르지 않은 PDF 파일입니다. 다른 파일로 다시 시도해 주세요."),
+        { code: "CORRUPTED_FILE" }
+      );
     }
     throw error;
   }
@@ -100,12 +108,20 @@ export function getCoordScale(state, pageNumber, canvasWidth, canvasHeight) {
   };
 }
 
-function tracePolygon(ctx, polygon, scaleX, scaleY) {
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function tracePolygon(ctx, polygon, scaleX, scaleY, maxW = Infinity, maxH = Infinity) {
   if (!Array.isArray(polygon) || polygon.length < 3) return;
+  const x0 = clamp(polygon[0][0] * scaleX, 1, maxW - 1);
+  const y0 = clamp(polygon[0][1] * scaleY, 1, maxH - 1);
   ctx.beginPath();
-  ctx.moveTo(polygon[0][0] * scaleX, polygon[0][1] * scaleY);
+  ctx.moveTo(x0, y0);
   for (let i = 1; i < polygon.length; i++) {
-    ctx.lineTo(polygon[i][0] * scaleX, polygon[i][1] * scaleY);
+    const xi = clamp(polygon[i][0] * scaleX, 1, maxW - 1);
+    const yi = clamp(polygon[i][1] * scaleY, 1, maxH - 1);
+    ctx.lineTo(xi, yi);
   }
   ctx.closePath();
 }
@@ -158,7 +174,7 @@ export function hitTestDetections(canvasX, canvasY, canvas, state, pageNumber = 
       hits.push({ det, area: polygonArea(polygon) });
     }
   }
-  return hits.sort((a, b) => a.area - b.area).map(hit => hit.det);
+  return hits.sort((a, b) => a.area - b.area).map((hit) => hit.det);
 }
 
 function renderTextBoxHints(ctx, job, pageNumber, scaleX, scaleY) {
@@ -176,26 +192,26 @@ function renderTextBoxHints(ctx, job, pageNumber, scaleX, scaleY) {
   ctx.restore();
 }
 
-function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, showOriginal) {
+function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, showOriginal, maskFill) {
   const pageEdits = getPageEdits(edits, pageNumber);
   pageEdits.forEach((edit) => {
     ctx.save();
     if (edit.kind === "POLYGON" && Array.isArray(edit.polygon)) {
       tracePolygon(ctx, edit.polygon, origToScreenX, origToScreenY);
       if (!showOriginal) {
-        ctx.fillStyle = "#000000";
+        ctx.fillStyle = maskFill;
         ctx.fill();
       }
-      ctx.strokeStyle = "#3b82f6";
+      ctx.strokeStyle = "#4A6B22";
       ctx.lineWidth = 2;
       ctx.stroke();
     } else if (edit.kind === "RECT" && edit.rect) {
       const { x, y, w, h } = edit.rect;
       if (!showOriginal) {
-        ctx.fillStyle = "#000000";
+        ctx.fillStyle = maskFill;
         ctx.fillRect(x * origToScreenX, y * origToScreenY, w * origToScreenX, h * origToScreenY);
       }
-      ctx.strokeStyle = "#3b82f6";
+      ctx.strokeStyle = "#4A6B22";
       ctx.lineWidth = 2;
       ctx.strokeRect(x * origToScreenX, y * origToScreenY, w * origToScreenX, h * origToScreenY);
     } else if (edit.kind === "STROKE" && Array.isArray(edit.points) && edit.points.length > 0) {
@@ -210,7 +226,7 @@ function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, s
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.lineWidth = (edit.radius || 8) * 2 * origToScreenX;
-      ctx.strokeStyle = showOriginal ? "rgba(59, 130, 246, 0.45)" : "#000000";
+      ctx.strokeStyle = showOriginal ? "rgba(74, 107, 34, 0.45)" : maskFill;
       ctx.stroke();
     }
     ctx.restore();
@@ -265,6 +281,7 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
     canvas.width,
     canvas.height
   );
+  const maskFill = resolveMaskColor(state.maskColor);
 
   // 반자동 보정용 클릭·스냅 대상 text_boxes 가이드 표시 (#45)
   if (!showOriginal && showTextBoxes) {
@@ -279,35 +296,35 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
 
     ctx.save();
     if (active) {
-      tracePolygon(ctx, targetPolygon, scaleX, scaleY);
+      tracePolygon(ctx, targetPolygon, scaleX, scaleY, canvas.width, canvas.height);
       if (!showOriginal) {
-        ctx.fillStyle = "#000000";
+        ctx.fillStyle = maskFill;
         ctx.fill();
       }
-      ctx.strokeStyle = "#22c55e";
+      ctx.strokeStyle = "#4A6B22";
       ctx.lineWidth = 2;
       ctx.stroke();
 
       if (det.type === "RRN" && state.rrnMode === "BACK_ONLY" && det.parts?.back) {
-        tracePolygon(ctx, det.polygon, scaleX, scaleY);
+        tracePolygon(ctx, det.polygon, scaleX, scaleY, canvas.width, canvas.height);
         ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = "rgba(34, 197, 94, 0.55)";
+        ctx.strokeStyle = "rgba(74, 107, 34, 0.55)";
         ctx.lineWidth = 1.2;
         ctx.stroke();
       }
     } else {
-      tracePolygon(ctx, det.polygon, scaleX, scaleY);
+      tracePolygon(ctx, det.polygon, scaleX, scaleY, canvas.width, canvas.height);
       ctx.setLineDash([6, 4]);
       ctx.strokeStyle = "#f97316";
       ctx.lineWidth = 2;
       ctx.stroke();
 
       const labelText = typeLabels[detectionGroup(det)] || det.type;
-      const lx = det.polygon[0][0] * scaleX;
-      const ly = Math.max(16, det.polygon[0][1] * scaleY - 4);
       ctx.setLineDash([]);
-      ctx.font = "bold 12px sans-serif";
+      ctx.font = '700 12px "Pretendard Variable", "Pretendard", sans-serif';
       const textWidth = ctx.measureText(labelText).width;
+      const lx = clamp(det.polygon[0][0] * scaleX, 2, Math.max(2, canvas.width - textWidth - 10));
+      const ly = Math.max(16, det.polygon[0][1] * scaleY - 4);
       ctx.fillStyle = "#f97316";
       ctx.fillRect(lx, ly - 14, textWidth + 8, 16);
       ctx.fillStyle = "#ffffff";
@@ -317,6 +334,6 @@ export async function renderPreviewCanvas(canvas, state, options = {}) {
   });
 
   // 사용자 보정 영역(POLYGON, RECT, STROKE) 렌더링
-  renderUserEdits(ctx, state.edits, pageNumber, origToScreenX, origToScreenY, showOriginal);
+  renderUserEdits(ctx, state.edits, pageNumber, origToScreenX, origToScreenY, showOriginal, maskFill);
   return true;
 }

@@ -10,6 +10,7 @@ import {
   getOrCreateClientId,
   isDisclaimerAccepted,
   resetWorkState,
+  resolveMaskColor,
   saveDisclaimerAccepted,
 } from "./state.js";
 import { consumeWaybillIntent } from "./waybill.js";
@@ -84,6 +85,8 @@ const els = {
   btnToolSelect: document.getElementById("btn-tool-select"),
   btnToolRect: document.getElementById("btn-tool-rect"),
   btnToolBrush: document.getElementById("btn-tool-brush"),
+  btnMaskColorDark: document.getElementById("btn-mask-color-dark"),
+  btnMaskColorLight: document.getElementById("btn-mask-color-light"),
   brushSizeWrap: document.getElementById("brush-size-wrap"),
   inputBrushSize: document.getElementById("input-brush-size"),
   brushSizeValue: document.getElementById("brush-size-value"),
@@ -126,12 +129,24 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function localizeErrorMessage(message) {
+  const raw = String(message || "").trim();
+  if (!raw || raw === "Failed to fetch") {
+    return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+  }
+  if (/invalid pdf structure/i.test(raw)) {
+    return "손상되었거나 올바르지 않은 PDF 파일입니다. 다른 파일로 다시 시도해 주세요.";
+  }
+  if (/password/i.test(raw)) {
+    return "암호가 설정된 PDF 파일은 처리할 수 없습니다. 암호를 해제한 뒤 업로드해 주세요.";
+  }
+  return raw;
+}
+
 function showError(code, message) {
   els.errorBanner.dataset.code = code || "";
   els.errorTitle.textContent = "확인이 필요합니다";
-  els.errorMessage.textContent = message === "Failed to fetch"
-    ? "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."
-    : message;
+  els.errorMessage.textContent = localizeErrorMessage(message);
   els.errorBanner.classList.remove("hidden");
   els.errorBanner.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -280,17 +295,17 @@ const presets = {
 };
 const presetSelect = document.getElementById("document-preset");
 const presetButton = document.getElementById("apply-preset");
-const needsReview = det => det.score < 0.85;
+const needsReview = (det) => det.score < 0.85;
 let selectedPage = null;
 
 function additionalMasks() {
   const types = presets[presetSelect.value]?.[1].split(" ") || [];
   return getPageDetections(appState.job, appState.currentPage)
-    .filter(det => types.includes(det.type) && !isDetectionActive(det, appState));
+    .filter((det) => types.includes(det.type) && !isDetectionActive(det, appState));
 }
 
 function updatePresetPanel(items) {
-  const page = appState.job.pages.find(p => p.page === appState.currentPage);
+  const page = appState.job.pages.find((p) => p.page === appState.currentPage);
   if (page !== selectedPage) {
     selectedPage = page;
     presetSelect.replaceChildren(new Option("문서 종류 선택", ""));
@@ -300,10 +315,11 @@ function updatePresetPanel(items) {
     presetSelect.value = page?.preset || "";
   }
   const extra = additionalMasks();
-  const names = [...new Set(extra.map(d => typeLabelMap[d.type] || d.type))];
+  const names = [...new Set(extra.map((d) => typeLabelMap[d.type] || d.type))];
   presetButton.disabled = !extra.length;
   document.getElementById("preset-info").textContent = !presetSelect.value
-    ? "기존 선택은 유지됩니다." : extra.length
+    ? "기존 선택은 유지됩니다."
+    : extra.length
       ? names.join(", ") + " · " + extra.length + "건 추가 가능"
       : "추가로 가릴 탐지 항목이 없습니다.";
   const count = items.filter(needsReview).length;
@@ -319,7 +335,7 @@ presetButton.addEventListener("click", () => {
   const extra = additionalMasks();
   if (!extra.length) return;
   pushUndoSnapshot(appState);
-  extra.forEach(det => appState.toggles.set(det.id, true));
+  extra.forEach((det) => appState.toggles.set(det.id, true));
   refreshResultView();
 });
 
@@ -350,9 +366,9 @@ async function refreshResultView() {
   const focused = document.activeElement;
   const focusKey = focused.closest(".editor-sidebar") ? focused.dataset.focusKey : null;
   els.resultTypeList.textContent = allDetections.length ? "" : "탐지된 정보가 없습니다. 사각형이나 브러시로 직접 가릴 수 있습니다.";
-  els.btnResultSelectAll.disabled = allDetections.every(det => isDetectionActive(det, appState));
-  els.btnResultDeselectAll.disabled = !allDetections.some(det => isDetectionActive(det, appState));
-  const resultTypes = appState.maskTypesMeta.flatMap(meta => {
+  els.btnResultSelectAll.disabled = allDetections.every((det) => isDetectionActive(det, appState));
+  els.btnResultDeselectAll.disabled = !allDetections.some((det) => isDetectionActive(det, appState));
+  const resultTypes = appState.maskTypesMeta.flatMap((meta) => {
     if (meta.code !== "CODE") return [meta];
     return [meta, { code: "QR", label: typeLabelMap.QR }, { code: "BARCODE", label: typeLabelMap.BARCODE }];
   });
@@ -726,6 +742,25 @@ async function init() {
   els.btnToolRect?.addEventListener("click", () => setActiveTool("rect"));
   els.btnToolBrush?.addEventListener("click", () => setActiveTool("brush"));
 
+  // 마스킹 색상 2종(짙은 차콜 / 밝은 회색, 불투명도 100% 고정) 전환
+  const maskColorButtons = [els.btnMaskColorDark, els.btnMaskColorLight].filter(Boolean);
+  const syncMaskColorButtons = () => {
+    const activeColor = resolveMaskColor(appState.maskColor);
+    maskColorButtons.forEach((btn) => {
+      const isSelected = btn.dataset.maskColor === activeColor;
+      btn.classList.toggle("is-active", isSelected);
+      btn.setAttribute("aria-pressed", String(isSelected));
+    });
+  };
+  maskColorButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      appState.maskColor = resolveMaskColor(btn.dataset.maskColor);
+      syncMaskColorButtons();
+      if (appState.job) refreshResultView();
+    });
+  });
+  syncMaskColorButtons();
+
   els.inputBrushSize?.addEventListener("input", () => {
     brushDiameter = Number(els.inputBrushSize.value) || 18;
     if (els.brushSizeValue) {
@@ -828,11 +863,11 @@ async function init() {
     const tools = document.getElementById("edit-toolbar");
     const toolbar = els.resultSection.querySelector(".editor-toolbar");
     const controls = [layout, tools, toolbar, els.btnHistory];
-    controls.forEach(control => control.inert = true);
+    controls.forEach((control) => (control.inert = true));
     try {
       await saveMaskedResultFor24Hours(appState, els);
     } finally {
-      controls.forEach(control => control.inert = false);
+      controls.forEach((control) => (control.inert = false));
     }
   });
 
