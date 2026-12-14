@@ -222,7 +222,9 @@ function applyCanvasZoom(preserveCenter = false) {
   if (els.btnZoomOut) els.btnZoomOut.disabled = zoomIndex <= 0;
   if (els.btnZoomIn) els.btnZoomIn.disabled = zoomIndex >= ZOOM_STEPS.length - 1;
 
-  if (!canvas.width || !canvas.height) return;
+  const baseLogicalW = Number(canvas.dataset.baseWidth) || canvas.width;
+  const baseLogicalH = Number(canvas.dataset.baseHeight) || canvas.height;
+  if (!baseLogicalW || !baseLogicalH) return;
 
   const prevRect = preserveCenter && vp ? canvas.getBoundingClientRect() : null;
   const centerXRatio =
@@ -238,9 +240,9 @@ function applyCanvasZoom(preserveCenter = false) {
   } else {
     const availW = Math.max(240, (vp?.clientWidth || 760) - 8);
     const maxH = Math.max(360, window.innerHeight - 330);
-    const fitScale = Math.min(availW / canvas.width, maxH / canvas.height, 1);
-    const baseW = canvas.width * fitScale;
-    const baseH = canvas.height * fitScale;
+    const fitScale = Math.min(availW / baseLogicalW, maxH / baseLogicalH, 1);
+    const baseW = baseLogicalW * fitScale;
+    const baseH = baseLogicalH * fitScale;
     canvas.classList.add("is-zoomed");
     canvas.style.width = `${Math.round(baseW * zoom)}px`;
     canvas.style.height = `${Math.round(baseH * zoom)}px`;
@@ -400,7 +402,7 @@ presetButton.addEventListener("click", () => {
   refreshResultView();
 });
 
-async function refreshResultView() {
+async function refreshResultView({ preserveFrame = false } = {}) {
   if (!appState.job) return;
 
   updatePageControls();
@@ -412,6 +414,8 @@ async function refreshResultView() {
     showOriginal: isHoldingOriginal,
     typeLabels: typeLabelMap,
     showTextBoxes: showTextBoxes && activeTool === "select",
+    renderScale: ZOOM_STEPS[zoomIndex] || 1,
+    preserveFrame,
   });
   if (!rendered || !appState.job) return;
   applyCanvasZoom(false);
@@ -639,6 +643,8 @@ function clearSelectedFile() {
   resetWorkState();
   showTextBoxes = false;
   zoomIndex = 0;
+  delete els.previewCanvas.dataset.baseWidth;
+  delete els.previewCanvas.dataset.baseHeight;
   els.previewCanvas.width = 0;
   els.previewCanvas.height = 0;
   applyCanvasZoom(false);
@@ -830,18 +836,21 @@ async function init() {
     if (zoomIndex < ZOOM_STEPS.length - 1) {
       zoomIndex += 1;
       applyCanvasZoom(true);
+      if (appState.job) refreshResultView({ preserveFrame: true });
     }
   });
   els.btnZoomOut?.addEventListener("click", () => {
     if (zoomIndex > 0) {
       zoomIndex -= 1;
       applyCanvasZoom(true);
+      if (appState.job) refreshResultView({ preserveFrame: true });
     }
   });
   els.btnZoomReset?.addEventListener("click", () => {
     if (zoomIndex !== 0) {
       zoomIndex = 0;
       applyCanvasZoom(false);
+      if (appState.job) refreshResultView({ preserveFrame: true });
     }
   });
   window.addEventListener("resize", () => {

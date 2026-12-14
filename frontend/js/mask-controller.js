@@ -234,43 +234,75 @@ function renderUserEdits(ctx, edits, pageNumber, origToScreenX, origToScreenY, s
 }
 
 const previewRequests = new WeakMap();
+const MAX_PREVIEW_PIXELS = 8_000_000;
+
+function clampRenderScale(baseW, baseH, requestedScale) {
+  const target = Math.max(1, Number(requestedScale) || 1);
+  const basePixels = Math.max(1, baseW * baseH);
+  const maxScale = Math.sqrt(MAX_PREVIEW_PIXELS / basePixels);
+  return Math.max(1, Math.min(target, maxScale));
+}
 
 export async function renderPreviewCanvas(canvas, state, options = {}) {
   const request = Symbol();
   previewRequests.set(canvas, request);
-  const { pageNumber = 1, showOriginal = false, typeLabels = {}, showTextBoxes = false } = options;
+  const {
+    pageNumber = 1,
+    showOriginal = false,
+    typeLabels = {},
+    showTextBoxes = false,
+    renderScale = 1,
+    preserveFrame = false,
+  } = options;
   const ctx = canvas.getContext("2d");
   const maxDisplayWidth = 760;
 
   if (state.originalBitmap) {
     const bitmap = state.originalBitmap;
     const ratio = bitmap.width > maxDisplayWidth ? maxDisplayWidth / bitmap.width : 1;
-    canvas.width = Math.round(bitmap.width * ratio);
-    canvas.height = Math.round(bitmap.height * ratio);
+    const baseW = Math.round(bitmap.width * ratio);
+    const baseH = Math.round(bitmap.height * ratio);
+    const safeScale = clampRenderScale(baseW, baseH, renderScale);
+    canvas.dataset.baseWidth = String(baseW);
+    canvas.dataset.baseHeight = String(baseH);
+    canvas.width = Math.round(baseW * safeScale);
+    canvas.height = Math.round(baseH * safeScale);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   } else if (state.pdfDoc) {
     const doc = state.pdfDoc;
     const buffer = document.createElement("canvas");
     // 원본 보기 해제 시 다음 PDF 렌더를 기다리는 동안에도 원본을 숨긴다.
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!preserveFrame) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
     const page = await doc.getPage(pageNumber);
     if (previewRequests.get(canvas) !== request || state.pdfDoc !== doc) return false;
     const unscaledViewport = page.getViewport({ scale: 1 });
-    const scale = unscaledViewport.width > maxDisplayWidth ? maxDisplayWidth / unscaledViewport.width : 1.2;
-    const viewport = page.getViewport({ scale });
+    const baseScale = unscaledViewport.width > maxDisplayWidth ? maxDisplayWidth / unscaledViewport.width : 1.2;
+    const baseW = Math.round(unscaledViewport.width * baseScale);
+    const baseH = Math.round(unscaledViewport.height * baseScale);
+    const safeScale = clampRenderScale(baseW, baseH, renderScale);
+    const viewport = page.getViewport({ scale: baseScale * safeScale });
 
     buffer.width = Math.round(viewport.width);
     buffer.height = Math.round(viewport.height);
     await page.render({ canvasContext: buffer.getContext("2d"), viewport }).promise;
     if (previewRequests.get(canvas) !== request || state.pdfDoc !== doc) return false;
+    canvas.dataset.baseWidth = String(baseW);
+    canvas.dataset.baseHeight = String(baseH);
     canvas.width = buffer.width;
     canvas.height = buffer.height;
     ctx.drawImage(buffer, 0, 0);
   } else {
     const pageInfo = state.job?.pages?.[pageNumber - 1] || { width: 595, height: 842 };
-    canvas.width = Math.round(pageInfo.width);
-    canvas.height = Math.round(pageInfo.height);
+    const baseW = Math.round(pageInfo.width);
+    const baseH = Math.round(pageInfo.height);
+    const safeScale = clampRenderScale(baseW, baseH, renderScale);
+    canvas.dataset.baseWidth = String(baseW);
+    canvas.dataset.baseHeight = String(baseH);
+    canvas.width = Math.round(baseW * safeScale);
+    canvas.height = Math.round(baseH * safeScale);
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
