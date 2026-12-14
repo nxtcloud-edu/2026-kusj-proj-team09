@@ -351,7 +351,11 @@ dd { color: var(--muted); line-height: 1.65; }
   .canvas-hint { font-size: 12px; margin-top: 8px; }
   .editor-sidebar { margin-top: 10px; }
   .panel-switch { display: grid; grid-template-columns: 1fr 1fr; background: var(--soft); border-radius: 8px; }
-  .panel-switch [aria-pressed=true] { background: var(--ink); color: white; }
+  .panel-switch .btn[aria-pressed="true"],
+  .panel-switch .btn[aria-pressed="true"]:hover:enabled {
+  background: var(--ink);
+  color: white;
+  }
   .editor-sidebar[data-panel="types"] #item-panel, .editor-sidebar[data-panel="items"] #type-panel { display: none; }
   .sidebar-block + .sidebar-block { margin: 0; }
 }
