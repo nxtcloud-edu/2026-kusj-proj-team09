@@ -167,10 +167,41 @@ dd { color: var(--muted); line-height: 1.65; }
   background: #ECEFE7; padding: 16px; border-radius: 9px; text-align: center;
   align-self: start; min-width: 0;
 }
-.preview-canvas {
-  display: block; margin: auto; max-width: 100%; max-height: max(360px, 100dvh - 330px);
-  touch-action: none; cursor: pointer; box-shadow: 0 2px 8px rgba(29, 38, 21, 0.12); background: white;
+.zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: white;
 }
+.zoom-controls .btn {
+  min-height: 32px;
+  min-width: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.zoom-value {
+  min-width: 50px;
+  font-variant-numeric: tabular-nums;
+}
+.canvas-viewport {
+  overflow: auto;
+  max-height: max(380px, 100dvh - 300px);
+  -webkit-overflow-scrolling: touch;
+}
+.preview-canvas {
+  display: block; margin: 0 auto; max-width: 100%; max-height: max(360px, 100dvh - 330px);
+  touch-action: pan-x pan-y; cursor: pointer; box-shadow: 0 2px 8px rgba(29, 38, 21, 0.12); background: white;
+}
+.preview-canvas.is-zoomed {
+  max-width: none;
+  max-height: none;
+}
+.preview-canvas.allow-text-select,
+.preview-canvas.tool-rect,
+.preview-canvas.tool-brush { touch-action: none; }
 .preview-canvas.tool-rect, .preview-canvas.tool-brush { cursor: crosshair; }
 .canvas-hint { margin-top: 12px; font-size: 13px; }
 .editor-sidebar { min-width: 0; }

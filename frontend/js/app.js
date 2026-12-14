@@ -90,9 +90,14 @@ const els = {
   brushSizeWrap: document.getElementById("brush-size-wrap"),
   inputBrushSize: document.getElementById("input-brush-size"),
   brushSizeValue: document.getElementById("brush-size-value"),
+  btnToggleTextBoxes: document.getElementById("btn-toggle-textboxes"),
+  btnZoomOut: document.getElementById("btn-zoom-out"),
+  btnZoomReset: document.getElementById("btn-zoom-reset"),
+  btnZoomIn: document.getElementById("btn-zoom-in"),
   btnUndo: document.getElementById("btn-undo"),
   btnRedo: document.getElementById("btn-redo"),
 
+  canvasViewport: document.getElementById("canvas-viewport"),
   previewCanvas: document.getElementById("preview-canvas"),
   canvasHint: document.querySelector(".canvas-hint"),
   resultTypeList: document.getElementById("result-type-list"),
@@ -117,9 +122,13 @@ let typeLabelMap = {};
 let previousViewBeforeHistory = "upload";
 let activeTool = "select"; // "select" | "rect" | "brush"
 let brushDiameter = 18;
+let showTextBoxes = false;
+const ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5];
+let zoomIndex = 0;
 
 const TOOL_HINTS = {
-  select: "박스를 눌러 가림을 바꾸거나, 드래그해 여러 글자를 선택하세요.",
+  select: "탐지된 영역을 눌러 가림을 바꾸세요. 일반 글자는 '글자 표시'를 켜서 선택할 수 있습니다.",
+  selectText: "점선 글자를 누르거나 드래그해 추가로 가릴 수 있습니다.",
   rect: "드래그한 영역을 사각형으로 가립니다.",
   brush: "가릴 부분을 문질러 칠하세요.",
 };
@@ -189,6 +198,61 @@ function syncUploadTypeControls() {
   });
 }
 
+function syncTextBoxToggleUi() {
+  const isTextSelectActive = showTextBoxes && activeTool === "select";
+  if (els.btnToggleTextBoxes) {
+    els.btnToggleTextBoxes.classList.toggle("is-active", isTextSelectActive);
+    els.btnToggleTextBoxes.setAttribute("aria-pressed", String(isTextSelectActive));
+  }
+  els.previewCanvas.classList.toggle("allow-text-select", isTextSelectActive);
+  if (els.canvasHint) {
+    els.canvasHint.textContent =
+      activeTool === "select"
+        ? (isTextSelectActive ? TOOL_HINTS.selectText : TOOL_HINTS.select)
+        : (TOOL_HINTS[activeTool] || TOOL_HINTS.select);
+  }
+}
+
+function applyCanvasZoom(preserveCenter = false) {
+  const canvas = els.previewCanvas;
+  const vp = els.canvasViewport;
+  const zoom = ZOOM_STEPS[zoomIndex] || 1;
+
+  if (els.btnZoomReset) els.btnZoomReset.textContent = `${Math.round(zoom * 100)}%`;
+  if (els.btnZoomOut) els.btnZoomOut.disabled = zoomIndex <= 0;
+  if (els.btnZoomIn) els.btnZoomIn.disabled = zoomIndex >= ZOOM_STEPS.length - 1;
+
+  if (!canvas.width || !canvas.height) return;
+
+  const prevRect = preserveCenter && vp ? canvas.getBoundingClientRect() : null;
+  const centerXRatio =
+    prevRect && prevRect.width ? (vp.scrollLeft + vp.clientWidth / 2) / prevRect.width : 0.5;
+  const centerYRatio =
+    prevRect && prevRect.height ? (vp.scrollTop + vp.clientHeight / 2) / prevRect.height : 0.5;
+
+  if (zoom <= 1) {
+    canvas.classList.remove("is-zoomed");
+    canvas.style.width = "";
+    canvas.style.height = "";
+    if (vp) vp.scrollTo(0, 0);
+  } else {
+    const availW = Math.max(240, (vp?.clientWidth || 760) - 8);
+    const maxH = Math.max(360, window.innerHeight - 330);
+    const fitScale = Math.min(availW / canvas.width, maxH / canvas.height, 1);
+    const baseW = canvas.width * fitScale;
+    const baseH = canvas.height * fitScale;
+    canvas.classList.add("is-zoomed");
+    canvas.style.width = `${Math.round(baseW * zoom)}px`;
+    canvas.style.height = `${Math.round(baseH * zoom)}px`;
+
+    if (preserveCenter && vp) {
+      const nextRect = canvas.getBoundingClientRect();
+      vp.scrollLeft = Math.max(0, centerXRatio * nextRect.width - vp.clientWidth / 2);
+      vp.scrollTop = Math.max(0, centerYRatio * nextRect.height - vp.clientHeight / 2);
+    }
+  }
+}
+
 function setActiveTool(tool) {
   activeTool = tool;
   [els.btnToolSelect, els.btnToolRect, els.btnToolBrush].forEach((btn) => {
@@ -200,10 +264,7 @@ function setActiveTool(tool) {
   els.brushSizeWrap?.classList.toggle("hidden", tool !== "brush");
   els.previewCanvas.classList.remove("tool-select", "tool-rect", "tool-brush");
   els.previewCanvas.classList.add(`tool-${tool}`);
-
-  if (els.canvasHint) {
-    els.canvasHint.textContent = TOOL_HINTS[tool] || TOOL_HINTS.select;
-  }
+  syncTextBoxToggleUi();
 
   if (appState.job) return refreshResultView();
 }
@@ -350,9 +411,10 @@ async function refreshResultView() {
     pageNumber: appState.currentPage,
     showOriginal: isHoldingOriginal,
     typeLabels: typeLabelMap,
-    showTextBoxes: activeTool === "select",
+    showTextBoxes: showTextBoxes && activeTool === "select",
   });
   if (!rendered || !appState.job) return;
+  applyCanvasZoom(false);
 
   const allDetections = appState.job.detections || [];
   const countsByType = {};
@@ -518,6 +580,9 @@ async function openResultScreen(badgeText) {
   els.resultMetaBadge.textContent = badgeText;
   document.querySelector('.panel-switch [data-panel="types"]').click();
   window.scrollTo(0, 0);
+  showTextBoxes = false;
+  zoomIndex = 0;
+  applyCanvasZoom(false);
   resetStorageUi(els);
   await setActiveTool("select");
 }
@@ -572,8 +637,12 @@ function clearSelectedFile() {
   els.aboutLink.removeAttribute("aria-label");
   els.pickerLabel.textContent = "파일 찾기";
   resetWorkState();
+  showTextBoxes = false;
+  zoomIndex = 0;
   els.previewCanvas.width = 0;
   els.previewCanvas.height = 0;
+  applyCanvasZoom(false);
+  syncTextBoxToggleUi();
   els.selectedFileName.textContent = "";
   els.selectedFileMeta.textContent = "";
   isHoldingOriginal = false;
@@ -726,6 +795,7 @@ async function init() {
   els.btnPrevPage.addEventListener("click", () => {
     if (appState.currentPage > 1) {
       appState.currentPage -= 1;
+      els.canvasViewport?.scrollTo(0, 0);
       refreshResultView();
     }
   });
@@ -733,6 +803,7 @@ async function init() {
     const totalPages = appState.job?.page_count || appState.pdfDoc?.numPages || 1;
     if (appState.currentPage < totalPages) {
       appState.currentPage += 1;
+      els.canvasViewport?.scrollTo(0, 0);
       refreshResultView();
     }
   });
@@ -741,6 +812,41 @@ async function init() {
   els.btnToolSelect?.addEventListener("click", () => setActiveTool("select"));
   els.btnToolRect?.addEventListener("click", () => setActiveTool("rect"));
   els.btnToolBrush?.addEventListener("click", () => setActiveTool("brush"));
+
+  // 일반 글자 점선 박스 표시 토글 (기본 숨김)
+  els.btnToggleTextBoxes?.addEventListener("click", () => {
+    if (activeTool !== "select") {
+      showTextBoxes = true;
+      setActiveTool("select");
+      return;
+    }
+    showTextBoxes = !showTextBoxes;
+    syncTextBoxToggleUi();
+    if (appState.job) refreshResultView();
+  });
+
+  // 미리보기 확대 / 축소 / 원래 크기 버튼
+  els.btnZoomIn?.addEventListener("click", () => {
+    if (zoomIndex < ZOOM_STEPS.length - 1) {
+      zoomIndex += 1;
+      applyCanvasZoom(true);
+    }
+  });
+  els.btnZoomOut?.addEventListener("click", () => {
+    if (zoomIndex > 0) {
+      zoomIndex -= 1;
+      applyCanvasZoom(true);
+    }
+  });
+  els.btnZoomReset?.addEventListener("click", () => {
+    if (zoomIndex !== 0) {
+      zoomIndex = 0;
+      applyCanvasZoom(false);
+    }
+  });
+  window.addEventListener("resize", () => {
+    if (appState.job) applyCanvasZoom(false);
+  });
 
   // 마스킹 색상 2종(짙은 차콜 / 밝은 회색, 불투명도 100% 고정) 전환
   const maskColorButtons = [els.btnMaskColorDark, els.btnMaskColorLight].filter(Boolean);
@@ -798,6 +904,7 @@ async function init() {
     state: appState,
     getTool: () => activeTool,
     getBrushDiameter: () => brushDiameter,
+    isTextBoxSelectionEnabled: () => showTextBoxes && activeTool === "select",
     onStateMutated: () => {
       refreshResultView();
     },

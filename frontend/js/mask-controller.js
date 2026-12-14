@@ -23,7 +23,7 @@ export async function loadPdfDocument(file) {
   } catch (error) {
     await loadingTask.destroy();
     if (error.name === "PasswordException") {
-      throw Object.assign(new Error("암호를 해제한 PDF를 선택해 주세요."), { code: "ENCRYPTED_PDF" });
+      throw Object.assign(new Error("암호가 설정된 PDF는 처리할 수 없습니다. 암호를 해제한 뒤 다시 업로드해 주세요."), { code: "ENCRYPTED_PDF" });
     }
     if (error.name === "InvalidPDFException" || /invalid pdf structure/i.test(error.message || "")) {
       throw Object.assign(
@@ -238,7 +238,7 @@ const previewRequests = new WeakMap();
 export async function renderPreviewCanvas(canvas, state, options = {}) {
   const request = Symbol();
   previewRequests.set(canvas, request);
-  const { pageNumber = 1, showOriginal = false, typeLabels = {}, showTextBoxes = true } = options;
+  const { pageNumber = 1, showOriginal = false, typeLabels = {}, showTextBoxes = false } = options;
   const ctx = canvas.getContext("2d");
   const maxDisplayWidth = 760;
 
