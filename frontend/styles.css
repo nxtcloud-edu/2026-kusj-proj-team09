@@ -117,8 +117,9 @@ dd { color: var(--muted); line-height: 1.65; }
 .result-card { padding: 0 22px 20px; }
 .editor-toolbar, .edit-toolbar, .editor-toolbar__left, .editor-toolbar__right { flex-wrap: wrap; }
 .editor-toolbar { padding-block: 14px; border-bottom: 1px solid var(--border); }
-.edit-toolbar { padding-block: 10px; gap: 8px; }
+.edit-toolbar { justify-content: flex-start; padding-block: 10px; gap: 8px; }
 .edit-tool-group, .edit-history-group { gap: 4px; }
+.edit-history-group { margin-left: auto; }
 .mask-color-group {
   gap: 6px;
   padding-left: 10px;
@@ -250,9 +251,9 @@ dd { color: var(--muted); line-height: 1.65; }
   margin-top: 12px;
   padding: 12px 14px;
   border-radius: 8px;
-  border: 1px solid #bfdbfe;
-  background: #eff6ff;
-  color: #1e3a8a;
+  border: 1px solid #C5D6AE;
+  background: #F5F8F0;
+  color: #2F4516;
   font-size: 0.9rem;
 }
 
@@ -370,5 +371,17 @@ dd { color: var(--muted); line-height: 1.65; }
 .preset-box label { font-weight: 700; }
 .preset-controls { display: flex; gap: 6px; margin: 6px 0; }
 .preset-controls select { min-width: 0; flex: 1; border: 1px solid var(--border); border-radius: 8px; padding: 6px; font: inherit; color: var(--ink); background: white; }
+.preset-controls .btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 14px;
+  background: white;
+  border: 1px solid #C5D6AE;
+  color: var(--primary);
+}
+.preset-controls .btn:hover:enabled {
+  background: var(--soft-strong);
+  border-color: var(--primary);
+}
 .preset-box small { display: block; color: var(--muted); }
 #review-warning:not(:empty), .review-label { color: #914610; font-weight: 700; }
