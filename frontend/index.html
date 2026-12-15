@@ -185,6 +185,16 @@
           </button>
         </div>
 
+        <button type="button" id="btn-toggle-textboxes" class="btn btn--color btn--sm" aria-pressed="false" title="일반 글자 점선 박스 표시 전환">
+          글자 표시
+        </button>
+
+        <div class="zoom-controls" role="group" aria-label="미리보기 확대 및 축소">
+          <button type="button" id="btn-zoom-out" class="btn btn--ghost btn--sm" aria-label="축소" title="축소" disabled>−</button>
+          <button type="button" id="btn-zoom-reset" class="btn btn--ghost btn--sm zoom-value" title="원래 크기로">100%</button>
+          <button type="button" id="btn-zoom-in" class="btn btn--ghost btn--sm" aria-label="확대" title="확대">+</button>
+        </div>
+
         <div class="mask-color-group" role="group" aria-label="마스킹 색상 선택">
           <span class="mask-color-label">가림 색</span>
           <button type="button" id="btn-mask-color-dark" class="btn btn--color is-active" data-mask-color="#222720" aria-pressed="true">
@@ -216,7 +226,9 @@
       <div class="editor-layout">
         <!-- 좌측: 미리보기 Canvas 영역 -->
         <div class="canvas-stage">
-          <canvas id="preview-canvas" class="preview-canvas" aria-label="마스킹 미리보기"></canvas>
+          <div id="canvas-viewport" class="canvas-viewport">
+            <canvas id="preview-canvas" class="preview-canvas" aria-label="마스킹 미리보기"></canvas>
+          </div>
           <p class="canvas-hint text-muted"></p>
         </div>
 

@@ -285,6 +285,7 @@ export function attachCanvasEditor({
   state,
   getTool,
   getBrushDiameter,
+  isTextBoxSelectionEnabled = () => false,
   onStateMutated,
 }) {
   const ctx = canvas.getContext("2d");
@@ -298,15 +299,18 @@ export function attachCanvasEditor({
   let brushPointsCanvas = [];
   let isDragging = false;
   let lastSelection = null;
+  let hasBaseSnapshot = false;
 
   const captureBaseCanvas = () => {
     snapshotCanvas.width = canvas.width;
     snapshotCanvas.height = canvas.height;
     snapshotCtx.clearRect(0, 0, snapshotCanvas.width, snapshotCanvas.height);
     snapshotCtx.drawImage(canvas, 0, 0);
+    hasBaseSnapshot = true;
   };
 
   const restoreBaseCanvas = () => {
+    if (!hasBaseSnapshot) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(snapshotCanvas, 0, 0);
   };
@@ -357,15 +361,22 @@ export function attachCanvasEditor({
     currentPt = null;
     brushPointsCanvas = [];
     isDragging = false;
+    hasBaseSnapshot = false;
   };
 
   canvas.addEventListener("pointerdown", (e) => {
     if (!state.job) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
-    e.preventDefault();
+    const tool = getTool();
+    const allowTextBoxes = Boolean(isTextBoxSelectionEnabled());
+    const allowNativePan = tool === "select" && !allowTextBoxes;
+
+    if (!allowNativePan) {
+      e.preventDefault();
+    }
     activePointerId = e.pointerId;
-    if (typeof canvas.setPointerCapture === "function") {
+    if (!allowNativePan && typeof canvas.setPointerCapture === "function") {
       try {
         canvas.setPointerCapture(e.pointerId);
       } catch {
@@ -373,14 +384,16 @@ export function attachCanvasEditor({
       }
     }
 
-    captureBaseCanvas();
+    hasBaseSnapshot = false;
+    if (!allowNativePan) {
+      captureBaseCanvas();
+    }
     startPt = getCanvasPoint(canvas, e);
     startClientX = e.clientX;
     startClientY = e.clientY;
     currentPt = startPt;
     isDragging = false;
 
-    const tool = getTool();
     if (tool === "brush") {
       brushPointsCanvas = [startPt];
       drawLivePreview("brush");
@@ -389,7 +402,13 @@ export function attachCanvasEditor({
 
   canvas.addEventListener("pointermove", (e) => {
     if (activePointerId !== e.pointerId || !startPt) return;
-    e.preventDefault();
+
+    const tool = getTool();
+    const allowTextBoxes = Boolean(isTextBoxSelectionEnabled());
+    const allowNativePan = tool === "select" && !allowTextBoxes;
+    if (!allowNativePan) {
+      e.preventDefault();
+    }
 
     const pt = getCanvasPoint(canvas, e);
     currentPt = pt;
@@ -398,14 +417,13 @@ export function attachCanvasEditor({
       isDragging = true;
     }
 
-    const tool = getTool();
     if (tool === "brush") {
       const last = brushPointsCanvas[brushPointsCanvas.length - 1];
       if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 2) {
         brushPointsCanvas.push(pt);
       }
       drawLivePreview("brush");
-    } else if (tool === "rect" || (tool === "select" && isDragging)) {
+    } else if (tool === "rect" || (tool === "select" && allowTextBoxes && isDragging)) {
       drawLivePreview(tool);
     }
   });
@@ -433,12 +451,13 @@ export function attachCanvasEditor({
     let mutated = false;
 
     if (tool === "select") {
+      const allowTextBoxes = Boolean(isTextBoxSelectionEnabled());
       if (!isDragging && removeHitEdit(ctx, state, pageNumber, startPt, scaleInfo)) {
         mutated = true;
       } else if (!isDragging) {
         // 1) 탐지 후보(꺼진 항목 포함) 클릭 -> 켜기/끄기 토글 (#45)
         const hits = hitTestDetections(startPt.x, startPt.y, canvas, state, pageNumber);
-        const hitTb = findHitTextBox(startPt.x, startPt.y, canvas, state, pageNumber);
+        const hitTb = allowTextBoxes ? findHitTextBox(startPt.x, startPt.y, canvas, state, pageNumber) : null;
         // 큰 코드 아래의 OCR 보정 영역도 클릭할 수 있게 한다.
         if (hitTb && hits[0]?.type === "CODE" &&
             polygonArea(hitTb.tb.polygon) < polygonArea(hits[0].polygon) / 2) {
@@ -458,21 +477,19 @@ export function attachCanvasEditor({
           const currentActive = isDetectionActive(hitDet, state);
           state.toggles.set(hitDet.id, !currentActive);
           mutated = true;
-        } else {
+        } else if (allowTextBoxes && hitTb && !isTextBoxAlreadyEdited(state, pageNumber, hitTb.key)) {
           // 2) 텍스트 박스 클릭 -> POLYGON 보정 영역 추가 (#45)
-          if (hitTb && !isTextBoxAlreadyEdited(state, pageNumber, hitTb.key)) {
-            pushUndoSnapshot(state);
-            state.edits.push({
-              id: createEditId("poly"),
-              page: pageNumber,
-              kind: "POLYGON",
-              polygon: convertServerPolygonToOriginal(hitTb.tb.polygon, hitTb.scaleInfo),
-              sourceTextBoxKey: hitTb.key,
-            });
-            mutated = true;
-          }
+          pushUndoSnapshot(state);
+          state.edits.push({
+            id: createEditId("poly"),
+            page: pageNumber,
+            kind: "POLYGON",
+            polygon: convertServerPolygonToOriginal(hitTb.tb.polygon, hitTb.scaleInfo),
+            sourceTextBoxKey: hitTb.key,
+          });
+          mutated = true;
         }
-      } else if (currentPt) {
+      } else if (allowTextBoxes && currentPt) {
         // 3) 드래그 스냅 -> 50% 이상 겹치는 텍스트 박스 일괄 추가 (#45)
         const dragRect = normalizeRect(startPt, currentPt);
         const snapped = findSnappedTextBoxes(dragRect, canvas, state, pageNumber);
@@ -491,6 +508,8 @@ export function attachCanvasEditor({
         } else {
           restoreBaseCanvas();
         }
+      } else {
+        restoreBaseCanvas();
       }
     } else if (tool === "rect" && currentPt) {
       // 수동 박스 도구 -> 화면 좌표를 원본 좌표로 변환해 RECT 저장 (#46)
