@@ -122,7 +122,7 @@ let typeLabelMap = {};
 let previousViewBeforeHistory = "upload";
 let activeTool = "select"; // "select" | "rect" | "brush"
 let brushDiameter = 18;
-let showTextBoxes = false;
+let showTextBoxes = true;
 const ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5];
 let zoomIndex = 0;
 
@@ -584,7 +584,7 @@ async function openResultScreen(badgeText) {
   els.resultMetaBadge.textContent = badgeText;
   document.querySelector('.panel-switch [data-panel="types"]').click();
   window.scrollTo(0, 0);
-  showTextBoxes = false;
+  showTextBoxes = true;
   zoomIndex = 0;
   applyCanvasZoom(false);
   resetStorageUi(els);
@@ -641,7 +641,7 @@ function clearSelectedFile() {
   els.aboutLink.removeAttribute("aria-label");
   els.pickerLabel.textContent = "파일 찾기";
   resetWorkState();
-  showTextBoxes = false;
+  showTextBoxes = true;
   zoomIndex = 0;
   delete els.previewCanvas.dataset.baseWidth;
   delete els.previewCanvas.dataset.baseHeight;
@@ -819,7 +819,7 @@ async function init() {
   els.btnToolRect?.addEventListener("click", () => setActiveTool("rect"));
   els.btnToolBrush?.addEventListener("click", () => setActiveTool("brush"));
 
-  // 일반 글자 점선 박스 표시 토글 (기본 숨김)
+  // 일반 글자 점선 박스 표시 토글 (기본 표시)
   els.btnToggleTextBoxes?.addEventListener("click", () => {
     if (activeTool !== "select") {
       showTextBoxes = true;
