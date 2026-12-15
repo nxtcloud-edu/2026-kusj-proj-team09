@@ -54,7 +54,7 @@ def recommend(text):
 
 
 _LABELS = {
-    "ORGANIZATION": "회사명|근무기관|직장명|소속기관|학교명|출신학교|의료기관명|병원명",
+    "ORGANIZATION": r"회사명|근무기관|직장명|소속기관|소속(?=\s*(?:[:：]|$))|학교명|출신학교|의료기관명|병원명",
     "OCCUPATION": "직위|직급|직업|직책|소속부서|부서명|학과",
     "MEMBER_ID": "학번|사번|사원번호|직원번호|회원번호|수험번호",
     "MONEY": "기본급|실수령액|월급|연봉|지급총액|공제액|급여액|상여금|잔액|보증금|월세|계약금|차임|거래금액",
@@ -187,6 +187,17 @@ def _form_amounts(boxes):
                 )
 
 
+def _whole_word(text, s):
+    """NER가 단어 일부만 잡았을 때(예: 한국정보보호학회 중 보호학회) 공백 경계까지 넓힌다."""
+    stop = " \t\n:：|"
+    start, end = s.start, s.end
+    while start > 0 and text[start - 1] not in stop:
+        start -= 1
+    while end < len(text) and text[end] not in stop:
+        end += 1
+    return Span(start, end, s.type, s.source, s.confidence)
+
+
 def extended_fields(text, boxes, entities):
     fields = [*_fields(boxes), *_form_amounts(boxes)]
     flat = text.replace("\n", "|")
@@ -206,7 +217,7 @@ def extended_fields(text, boxes, entities):
             or s.type == "OCCUPATION"
             and _ROLES.fullmatch(word)
         ):
-            fields.append(s)
+            fields.append(_whole_word(text, s) if s.type == "ORGANIZATION" else s)
         elif s.type == "DT" and re.fullmatch(r"(?:19|20)\d\d년(?:\s*\d{1,2}월)?", word):
             if re.search(
                 "입사|근무|졸업|계약|예약|출발", text[max(0, s.start - 12) : s.end + 12]

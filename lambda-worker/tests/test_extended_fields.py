@@ -116,3 +116,44 @@ def test_ner_context(monkeypatch):
             Span(5, 7, "OCCUPATION", "NER", 0.96),
         ],
     ) == [("ORGANIZATION", "삼성전자"), ("OCCUPATION", "대리")]
+
+
+def test_affiliation_label_masks_whole_value(monkeypatch):
+    value = "고려대학교 세종캠퍼스 과학기술대학 인공지능사이버보안학과"
+    assert found(monkeypatch, [cell(f"소속 : {value}", 0, 0, 400)]) == [
+        ("ORGANIZATION", value)
+    ]
+
+
+def test_affiliation_does_not_shadow_longer_labels(monkeypatch):
+    assert found(monkeypatch, [cell("소속부서: 개발팀", 0, 0)]) == [
+        ("OCCUPATION", "개발팀")
+    ]
+
+
+def test_partial_organization_expands_to_whole_word(monkeypatch):
+    line = "2026 한국정보보호학회 충청지부 정보보호학술논문발표대회"
+    text, _ = build_document([cell(line, 0, 0, 400)])
+    spans = [
+        Span(text.index("보호학회"), text.index("보호학회") + 4, "ORGANIZATION", "NER", 0.84),
+        Span(text.index("지부"), text.index("지부") + 2, "ORGANIZATION", "NER", 0.84),
+    ]
+    assert found(monkeypatch, [cell(line, 0, 0, 400)], spans) == [
+        ("ORGANIZATION", "한국정보보호학회"),
+        ("ORGANIZATION", "충청지부"),
+    ]
+
+
+def test_organization_expansion_stops_at_label_colon(monkeypatch):
+    line = "주관:고려대학교 확인"
+    text, _ = build_document([cell(line, 0, 0, 200)])
+    start = text.index("대학교")
+    spans = [Span(start, start + 3, "ORGANIZATION", "NER", 0.9)]
+    assert ("ORGANIZATION", "고려대학교") in found(
+        monkeypatch, [cell(line, 0, 0, 200)], spans
+    )
+
+def test_affiliation_word_in_sentence_is_not_a_label(monkeypatch):
+    assert found(
+        monkeypatch, [cell("참석자는 소속 부서별로 자리를 배정한다.", 0, 0, 400)]
+    ) == []
