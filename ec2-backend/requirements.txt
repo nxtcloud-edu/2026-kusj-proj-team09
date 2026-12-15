@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+PyMySQL
+DBUtils
+cryptography
+boto3
+python-multipart
+httpx

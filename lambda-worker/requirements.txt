@@ -1,0 +1,9 @@
+# onnxruntime: see lambda-worker/README.md (Lambda ARM64 needs 1.27.0; <=1.26 crashes, >=1.29 telemetry)
+onnxruntime==1.27.0; python_version >= "3.11"
+onnxruntime; python_version < "3.11"
+tokenizers
+# opencv 4.10.0.84: 5.x is ~10MiB larger unzipped (Lambda 250MB limit, see README)
+opencv-python-headless==4.10.0.84
+numpy
+rapidocr
+pypdfium2

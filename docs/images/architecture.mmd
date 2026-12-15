@@ -1,0 +1,26 @@
+flowchart LR
+    U["사용자 브라우저<br/>원본은 메모리에만 보관"]
+
+    subgraph AWS["AWS · us-east-1"]
+        A["Amplify Hosting<br/>정적 프론트 · HTTPS"]
+        G["API Gateway HTTP API<br/>HTTPS 종단 · 통합 타임아웃 30초"]
+        subgraph VPC["기본 VPC · Public Subnet 하나"]
+            N["EC2 t3.small<br/>Nginx 80 → FastAPI 8000<br/>IAM: SafeInstanceProfile"]
+        end
+        L["Lambda zip · ARM64 · 3008MB<br/>OCR · NER · 얼굴 탐지 (좌표만 반환)<br/>IAM: SafeRole · S3 코드 없음"]
+        S[("S3 결과 버킷<br/>SSE-S3 · results/ 1일 삭제")]
+    end
+    R[("공유 MySQL 8.4 (운영자 제공)<br/>전용 DB · 3306 퍼블릭 · TLS")]
+
+    U -- "① 정적 파일" --> A
+    U -- "② HTTPS 분석용 사본" --> G
+    G -- "③ HTTP 프록시 80" --> N
+    N -- "④ Invoke 동기" --> L
+    N -- "작업 메타데이터" --> R
+    N -. "Presigned 서명 · HeadObject · 삭제" .-> S
+    U -. "⑤ Presigned POST · GET (보관 선택 시)" .-> S
+
+    classDef iam fill:#fff4d6,stroke:#b8860b;
+    classDef warn fill:#fde8e8,stroke:#c0392b;
+    class N,L iam;
+    class R warn;

@@ -1,0 +1,273 @@
+{
+  "01_shipping_label.png": {
+    "file_type": "IMAGE",
+    "page_count": 1,
+    "annotations": [
+      {
+        "type": "NAME",
+        "bbox": [
+          140,
+          115,
+          206,
+          136
+        ],
+        "text_hint": "NAME"
+      },
+      {
+        "type": "PHONE",
+        "bbox": [
+          140,
+          168,
+          290,
+          184
+        ],
+        "text_hint": "PHONE"
+      },
+      {
+        "type": "ADDRESS",
+        "bbox": [
+          140,
+          215,
+          535,
+          237
+        ],
+        "text_hint": "ADDRESS"
+      },
+      {
+        "type": "CODE",
+        "bbox": [
+          650,
+          350,
+          830,
+          530
+        ],
+        "text_hint": "QR_CODE"
+      },
+      {
+        "type": "CODE",
+        "bbox": [
+          60,
+          390,
+          460,
+          510
+        ],
+        "text_hint": "BARCODE"
+      }
+    ]
+  },
+  "02_receipt.png": {
+    "file_type": "IMAGE",
+    "page_count": 1,
+    "annotations": [
+      {
+        "type": "PHONE",
+        "bbox": [
+          170,
+          128,
+          308,
+          144
+        ],
+        "text_hint": "PHONE"
+      },
+      {
+        "type": "CARD",
+        "bbox": [
+          170,
+          268,
+          389,
+          284
+        ],
+        "text_hint": "CARD"
+      }
+    ]
+  },
+  "03_electronic_contract.pdf": {
+    "file_type": "PDF",
+    "page_count": 1,
+    "annotations": [
+      {
+        "page": 1,
+        "type": "PHONE",
+        "bbox": [
+          100,
+          125,
+          250,
+          145
+        ]
+      },
+      {
+        "page": 1,
+        "type": "EMAIL",
+        "bbox": [
+          100,
+          165,
+          310,
+          185
+        ]
+      }
+    ]
+  },
+  "04_scanned_doc.pdf": {
+    "file_type": "PDF",
+    "page_count": 1,
+    "annotations": [
+      {
+        "page": 1,
+        "type": "PHONE",
+        "note": "01_shipping_label.png와 동일 내용"
+      }
+    ]
+  },
+  "05_hybrid_doc.pdf": {
+    "file_type": "PDF",
+    "page_count": 2,
+    "annotations": [
+      {
+        "page": 1,
+        "type": "PHONE",
+        "bbox": [
+          280,
+          85,
+          420,
+          105
+        ]
+      },
+      {
+        "page": 2,
+        "type": "CARD",
+        "note": "02_receipt.png 영역"
+      }
+    ]
+  },
+  "06_rotated_cropbox.pdf": {
+    "file_type": "PDF",
+    "page_count": 2,
+    "annotations": [
+      {
+        "page": 1,
+        "type": "PHONE",
+        "note": "90도 회전 페이지"
+      },
+      {
+        "page": 2,
+        "type": "EMAIL",
+        "note": "CropBox 오프셋(50, 50) 적용 페이지"
+      }
+    ]
+  },
+  "07_id_card_mockup.png": {
+    "file_type": "IMAGE",
+    "page_count": 1,
+    "annotations": [
+      {
+        "type": "FACE",
+        "bbox": [
+          580,
+          110,
+          780,
+          360
+        ],
+        "text_hint": "MOCK_FACE"
+      },
+      {
+        "type": "NAME",
+        "bbox": [
+          120,
+          135,
+          208,
+          156
+        ],
+        "text_hint": "NAME"
+      },
+      {
+        "type": "RRN",
+        "bbox": [
+          160,
+          198,
+          408,
+          217
+        ],
+        "text_hint": "RRN"
+      },
+      {
+        "type": "ADDRESS",
+        "bbox": [
+          120,
+          255,
+          380,
+          276
+        ],
+        "text_hint": "ADDRESS"
+      }
+    ]
+  },
+  "08_birth_date_doc.png": {
+    "file_type": "IMAGE",
+    "page_count": 1,
+    "annotations": [
+      {
+        "type": "BIRTH_DATE",
+        "bbox": [
+          160,
+          138,
+          274,
+          154
+        ],
+        "text_hint": "BIRTH_DATE"
+      }
+    ]
+  },
+  "08_normal_date_only.png": {
+    "file_type": "IMAGE",
+    "page_count": 1,
+    "annotations": []
+  },
+  "09_messenger_capture.png": {
+    "file_type": "IMAGE",
+    "page_count": 1,
+    "annotations": [
+      {
+        "type": "NAME",
+        "bbox": [
+          260,
+          65,
+          348,
+          86
+        ],
+        "text_hint": "NAME"
+      },
+      {
+        "type": "PHONE",
+        "bbox": [
+          150,
+          108,
+          300,
+          124
+        ],
+        "text_hint": "PHONE"
+      },
+      {
+        "type": "ACCOUNT",
+        "bbox": [
+          100,
+          268,
+          262,
+          284
+        ],
+        "text_hint": "ACCOUNT"
+      }
+    ]
+  },
+  "10_exif_rotated.jpg": {
+    "file_type": "IMAGE",
+    "page_count": 1,
+    "annotations": [],
+    "note": "EXIF Orientation=6 및 기기 메타데이터 제거 검증용"
+  },
+  "11_large_over_8mb.jpg": {
+    "file_type": "IMAGE",
+    "page_count": 1,
+    "annotations": [],
+    "note": "크기 약 12.8MB (브라우저 축소 검증용)"
+  }
+}

@@ -1,0 +1,36 @@
+﻿<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>kusj-dl-18 Amplify 임시 페이지</title>
+  <script src="config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+    .ok { color: #0a7d33; } .ng { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Amplify 호스팅 확인용 임시 페이지</h1>
+  <p>실제 프론트엔드(<code>frontend/</code>)가 생기기 전에 배포 흐름을 확인하는 페이지다.</p>
+  <ul>
+    <li>window.isSecureContext: <strong id="secure">확인 중</strong></li>
+    <li>crypto.randomUUID 존재: <strong id="uuid">확인 중</strong></li>
+    <li>API 주소 설정(config.js): <strong id="api">확인 중</strong></li>
+  </ul>
+  <script>
+    function show(id, ok, text) {
+      var el = document.getElementById(id);
+      el.textContent = text;
+      el.className = ok ? 'ok' : 'ng';
+    }
+    var secure = window.isSecureContext === true;
+    var uuid = !!(window.crypto && typeof window.crypto.randomUUID === 'function');
+    var api = (window.APP_CONFIG && window.APP_CONFIG.apiBaseUrl) || '';
+    show('secure', secure, String(secure));
+    show('uuid', uuid, String(uuid));
+    show('api', !!api, api || '비어 있음');
+    document.title = 'secure=' + secure + ' randomUUID=' + uuid;
+  </script>
+</body>
+</html>

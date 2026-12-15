@@ -1,0 +1,20 @@
+sequenceDiagram
+    autonumber
+    participant B as "브라우저"
+    participant G as "API Gateway"
+    participant E as "EC2 Nginx + FastAPI"
+    participant D as "공유 MySQL"
+    participant L as "Lambda"
+
+    Note over B: 원본을 메모리에 보관<br/>분석용 사본 생성 (EXIF 제거, 4MB 이하)
+    B->>G: POST /api/v1/jobs (분석용 사본, HTTPS)
+    G->>E: HTTP 프록시 (30초 안에 응답해야 함)
+    E->>E: 매직 바이트 · 크기 검사 (RAM)
+    E->>D: INSERT status=PROCESSING
+    E->>L: DETECT 동기 호출 (Base64)
+    L->>L: 탐지 · 마스킹 다각형 계산 (메모리만)
+    L-->>E: 탐지 결과 · 좌표
+    E->>D: UPDATE status=COMPLETED (건수만)
+    E-->>B: 탐지 결과 · 좌표
+    Note over B: 미리보기 · 유형 끄기/켜기 · 보정<br/>(서버 요청 없음)
+    Note over B: 다운로드: 원본 해상도로 합성 후 파일 저장
